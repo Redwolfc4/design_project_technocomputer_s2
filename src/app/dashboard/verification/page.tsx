@@ -352,12 +352,14 @@ function VerificationWorkspaceInner() {
                                                 <div
                                                   key={field.id}
                                                   onClick={!isFinalStatus ? () => setSelectedFieldId(field.id) : undefined}
-                                                        ? 'border border-[#E2E8F0] bg-[#FAFAFF] cursor-default select-none pointer-events-none'
-                                                        : isHighlighted
-                                                          ? 'border-2 border-[#4F46E5] bg-[#EEF2FF]/60 shadow-md ring-2 ring-[#4F46E5]/20 cursor-pointer'
-                                                          : 'border-2 border-[#E2E8F0] bg-[#FAFAFF] hover:border-[#CBD5E1] cursor-pointer'
-                                                      }`}
-                          >
+                                                  className={`w-full min-w-0 overflow-hidden p-3 sm:p-3.5 rounded-lg transition-all flex items-start justify-between gap-3 ${
+                                                    isFinalStatus
+                                                      ? 'border border-[#E2E8F0] bg-[#FAFAFF] cursor-default select-none pointer-events-none'
+                                                      : isHighlighted
+                                                        ? 'border-2 border-[#4F46E5] bg-[#EEF2FF]/60 shadow-md ring-2 ring-[#4F46E5]/20 cursor-pointer'
+                                                        : 'border-2 border-[#E2E8F0] bg-[#FAFAFF] hover:border-[#CBD5E1] cursor-pointer'
+                                                  }`}
+                                                >
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block leading-tight">
                                 {field.label}
@@ -574,11 +576,13 @@ function VerificationWorkspaceInner() {
                                                                   Read-Only
                                                                 </span>
                               )}
-                                                                <span
-                                                                      }`}
-                              >
-                                {Math.round(field.confidence * 100)}% Match
-                              </span>
+                                                              <span
+                                                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap ${
+                                                                  field.confidence >= 0.9 ? 'text-[#059669]' : 'text-[#F59E0B]'
+                                                                }`}
+                                                              >
+                                                                {Math.round(field.confidence * 100)}% Match
+                                                              </span>
                             </div>
                           </div>
 
