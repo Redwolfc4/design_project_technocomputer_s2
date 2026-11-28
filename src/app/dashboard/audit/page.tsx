@@ -42,7 +42,7 @@ export default function AuditTrailPage() {
     activeDepartment,
   } = useAppScope();
   const toast = useToast();
-  const [logs, setLogs] = useState<AuditLogEntry[]>(() => AuditService.getLogs());
+  const [logs, setLogs] = useState<AuditLogEntry[]>(() => AuditService.getLogs(activeCompanyId));
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterAction, setFilterAction] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -67,10 +67,10 @@ export default function AuditTrailPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setLogs(AuditService.getLogs());
+      setLogs(AuditService.getLogs(activeCompanyId));
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [activeCompanyId]);
 
   const handleCopyText = useCallback((text: string, label: string) => {
     if (navigator.clipboard) {
@@ -81,11 +81,8 @@ export default function AuditTrailPage() {
 
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
-      // 0. Scope Filtering
-      if (activeCompanyId !== 'all') {
-        const logComp = log.companyId || 'comp-01';
-        if (logComp !== activeCompanyId) return false;
-      }
+      // 0. Strict Company & Department Isolation
+      if (log.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const logDept = log.department;
         if (logDept && logDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {

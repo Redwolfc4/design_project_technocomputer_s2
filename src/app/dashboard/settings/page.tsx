@@ -1,21 +1,33 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Topbar } from '@/components/layout/Topbar';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionHeader } from '@/components/shared/SectionHeader';
 import { SettingService } from '@/lib/modules/settings/setting.service';
 import { WorkspaceSettings } from '@/types';
-import { CheckIcon } from '@/components/ui/icons';
+import { CheckIcon, BuildingIcon } from '@/components/ui/icons';
 import { WebhookConfigSection } from '@/components/dashboard/settings/WebhookConfigSection';
 import { useToast } from '@/context/ToastContext';
 import { useAppRoutes } from '@/context/RouteContext';
+import { useAppScope } from '@/context/ScopeContext';
 
 export default function WorkspaceSettingsPage() {
   const toast = useToast();
   const { isDemo } = useAppRoutes();
-  const [settings, setSettings] = useState<WorkspaceSettings>(() => SettingService.getSettings());
+  const { activeCompanyId, activeCompany } = useAppScope();
+  const [settings, setSettings] = useState<WorkspaceSettings>(() =>
+    SettingService.getSettings(activeCompanyId)
+  );
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSettings(SettingService.getSettings(activeCompanyId));
+      setSavedSuccess(false);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeCompanyId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,12 +102,17 @@ export default function WorkspaceSettingsPage() {
       }
     }
 
-    SettingService.updateSettings({
-      ...settings,
-      workspaceName: settings.workspaceName.trim(),
-      companyName: settings.companyName.trim(),
-      taxId: settings.taxId.trim(),
-    });
+    SettingService.updateSettings(
+      {
+        ...settings,
+        companyId: activeCompanyId,
+        workspaceName: settings.workspaceName.trim(),
+        companyName: settings.companyName.trim(),
+        taxId: settings.taxId.trim(),
+      },
+      undefined,
+      activeCompanyId
+    );
     setSavedSuccess(true);
     toast.success(
       isDemo
@@ -124,10 +141,16 @@ export default function WorkspaceSettingsPage() {
         />
 
         <form onSubmit={handleSubmit} noValidate className="p-6 sm:p-8 rounded-xl border border-[#CBD5E1] bg-white shadow-sm space-y-6">
-          <SectionHeader
-            title="Parameter Workspace Enterprise"
-            description="Perubahan pengaturan ini disimpan secara lokal ke peramban demo."
-          />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2E8F0]">
+            <SectionHeader
+              title="Parameter Workspace Enterprise"
+              description="Konfigurasi disimpan terpisah per scope perusahaan (multi-tenant isolation)."
+            />
+            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#EEF2FF] border border-indigo-200 text-xs font-bold text-[#4F46E5] shrink-0">
+              <BuildingIcon className="w-4 h-4 shrink-0" />
+              <span>{activeCompany?.name || settings.companyName} ({activeCompany?.code || activeCompanyId})</span>
+            </span>
+          </div>
 
           <div className="space-y-4">
             <div className="space-y-1.5">
@@ -200,6 +223,7 @@ export default function WorkspaceSettingsPage() {
             </div>
 
             <WebhookConfigSection
+              key={activeCompanyId}
               initialUrl={settings.webhookUrl}
               onChange={(cfg) =>
                 setSettings((prev) => ({

@@ -1,67 +1,35 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { useAppMode } from './ModeContext';
+import { CompanyScope, DepartmentScope } from '@/types';
+import { CompanyService, INITIAL_COMPANIES, INITIAL_DEPARTMENTS } from '@/lib/modules/companies/company.service';
+import { MockDocumentService } from '@/lib/mocks/storage';
 
-export interface CompanyScope {
-  id: string;
-  name: string;
-  code: string;
-  taxId: string;
-}
+const emptySubscribe = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
 
-export interface DepartmentScope {
-  id: string;
-  companyId: string;
-  name: string;
-  code: string;
-}
-
+export type { CompanyScope, DepartmentScope };
 export type ScopeRoleTier = 'developer' | 'admin' | 'supervisor';
 
-export const MASTER_COMPANIES: CompanyScope[] = [
-  {
-    id: 'comp-01',
-    name: 'PT Nusantara Teknologi Cipta Tbk (HQ Jakarta)',
-    code: 'NTC-HQ',
-    taxId: '01.345.678.9-012.000',
-  },
-  {
-    id: 'comp-02',
-    name: 'PT Nusantara Logistik Semesta (Surabaya Branch)',
-    code: 'NLS-SUB',
-    taxId: '02.987.654.3-054.000',
-  },
-];
-
-export const MASTER_DEPARTMENTS: DepartmentScope[] = [
-  // Departments under PT Nusantara Teknologi Cipta Tbk
-  { id: 'dept-01', companyId: 'comp-01', name: 'Finance, AP & Tax', code: 'FIN' },
-  { id: 'dept-02', companyId: 'comp-01', name: 'Enterprise IT & Security', code: 'IT' },
-  { id: 'dept-03', companyId: 'comp-01', name: 'Accounts Payable Operation', code: 'AP' },
-  { id: 'dept-04', companyId: 'comp-01', name: 'Risk Management & Audit', code: 'AUD' },
-  { id: 'dept-05', companyId: 'comp-01', name: 'Procurement & Vendor Management', code: 'PROC' },
-  { id: 'dept-06', companyId: 'comp-01', name: 'Legal & Corporate Governance', code: 'LEG' },
-
-  // Departments under PT Nusantara Logistik Semesta
-  { id: 'dept-07', companyId: 'comp-02', name: 'Operations & Fleet Logistics', code: 'OPS' },
-  { id: 'dept-08', companyId: 'comp-02', name: 'Warehouse & Inventory Control', code: 'WH' },
-  { id: 'dept-09', companyId: 'comp-02', name: 'Finance & Invoicing', code: 'FIN-LOG' },
-  { id: 'dept-10', companyId: 'comp-02', name: 'Vendor Dispatch Management', code: 'DISP' },
-];
+export const MASTER_COMPANIES: CompanyScope[] = INITIAL_COMPANIES;
+export const MASTER_DEPARTMENTS: DepartmentScope[] = INITIAL_DEPARTMENTS;
 
 export interface ScopeContextValue {
   roleTier: ScopeRoleTier;
   canChangeCompany: boolean;
   canChangeDepartment: boolean;
+  companies: CompanyScope[];
   allowedCompanies: CompanyScope[];
   allowedDepartments: DepartmentScope[];
-  activeCompanyId: string; // 'all' or company.id
-  activeDepartmentId: string; // 'all' or department.id
+  activeCompanyId: string; // Strictly resolved company.id (never leaks cross-tenant 'all')
+  activeDepartmentId: string; // 'all' or department.id within activeCompany
   activeCompany: CompanyScope | null;
   activeDepartment: DepartmentScope | null;
   setActiveCompanyId: (id: string) => void;
   setActiveDepartmentId: (id: string) => void;
+  refreshCompanies: () => void;
   resetScope: () => void;
 }
 
@@ -71,56 +39,85 @@ const STORAGE_KEY_COMPANY = 'dokumenai_scope_company';
 const STORAGE_KEY_DEPARTMENT = 'dokumenai_scope_department';
 
 export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user } = useAppMode();
+  const { user, isDemo } = useAppMode();
+  const isHydrated = useSyncExternalStore(emptySubscribe, getClientHydrated, getServerHydrated);
 
-  // Resolve Role Tier: Developer (global), Admin (company), Supervisor/Member (department)
+  const [clientCompanies, setCompanies] = useState<CompanyScope[]>(() => CompanyService.getCompanies());
+  const [clientDepartments, setDepartments] = useState<DepartmentScope[]>(() =>
+    CompanyService.getDepartments()
+  );
+
+  const companies = isHydrated ? clientCompanies : INITIAL_COMPANIES;
+  const departments = isHydrated ? clientDepartments : INITIAL_DEPARTMENTS;
+
+  const refreshCompanies = useCallback(() => {
+    setCompanies(CompanyService.getCompanies());
+    setDepartments(CompanyService.getDepartments());
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onCompaniesChanged = () => refreshCompanies();
+    window.addEventListener('dokumenai:companies-updated', onCompaniesChanged);
+    window.addEventListener('dokumenai:auth-updated', onCompaniesChanged);
+    return () => {
+      window.removeEventListener('dokumenai:companies-updated', onCompaniesChanged);
+      window.removeEventListener('dokumenai:auth-updated', onCompaniesChanged);
+    };
+  }, [refreshCompanies]);
+
+  // Strict single-company tenant isolation:
+  // Even super_admin / CISO / supervisor is strictly bound to their assigned companyId.
   const roleTier: ScopeRoleTier = useMemo(() => {
-    if (!user) return 'supervisor';
+    if (!user) return isDemo ? 'admin' : 'supervisor';
     const r = user.role.toLowerCase();
-    if (r === 'developer' || r === 'dev' || r.includes('developer')) return 'developer';
-    if (r === 'super_admin' || r === 'ciso' || (r.includes('admin') && !r.includes('member'))) return 'admin';
-    return 'supervisor'; // enterprise_member, finance_supervisor, document_reviewer, auditor, etc.
-  }, [user]);
+    if (r === 'super_admin' || r === 'ciso' || r.includes('admin') || r === 'enterprise_member') {
+      return 'admin';
+    }
+    return 'supervisor';
+  }, [user, isDemo]);
 
-  const canChangeCompany = roleTier === 'developer';
-  const canChangeDepartment = roleTier === 'developer' || roleTier === 'admin';
-
-  // Allowed Companies based on Tier
-  const allowedCompanies = useMemo(() => {
-    if (roleTier === 'developer') return MASTER_COMPANIES;
-    // Default assigned company is Company 1 (HQ)
-    return [MASTER_COMPANIES[0]];
-  }, [roleTier]);
-
-  // Active Company ID
-  const [activeCompanyId, setActiveCompanyIdState] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = sessionStorage.getItem(STORAGE_KEY_COMPANY);
-      if (saved && (saved === 'all' || MASTER_COMPANIES.some((c) => c.id === saved))) {
-        return saved;
+  // Assigned Company ID resolved ONLY from authenticated user / demo persona (fallback to first seeded company)
+  const assignedCompanyId = useMemo(() => {
+    const fallbackId = companies[0]?.id || 'comp-01';
+    if (!isHydrated) return fallbackId;
+    const userCompanyId = user?.companyId;
+    if (userCompanyId && companies.some((c) => c.id === userCompanyId)) {
+      return userCompanyId;
+    }
+    if (isDemo) {
+      const demoPersona = MockDocumentService.getCurrentUser();
+      if (demoPersona?.companyId && companies.some((c) => c.id === demoPersona.companyId)) {
+        return demoPersona.companyId;
       }
     }
-    return MASTER_COMPANIES[0].id;
-  });
+    return fallbackId;
+  }, [user, isDemo, companies, isHydrated]);
 
-  // Allowed Departments based on active company
+  // Cross-company viewing is disabled to prevent tenant data leaks
+  const canChangeCompany = false;
+  // Within the user's OWN company, users can inspect/filter departments belonging strictly to that company
+  const canChangeDepartment = true;
+
+  const allowedCompanies = useMemo(() => {
+    const matched = companies.find((c) => c.id === assignedCompanyId);
+    return matched ? [matched] : companies.slice(0, 1);
+  }, [companies, assignedCompanyId]);
+
+  const activeCompanyId = assignedCompanyId;
+
+  // Enforce strict lock to assignedCompanyId in sessionStorage whenever session/user changes
+  useEffect(() => {
+    if (isHydrated && typeof window !== 'undefined') {
+      sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+    }
+  }, [assignedCompanyId, isHydrated]);
+
   const allowedDepartments = useMemo(() => {
-    if (activeCompanyId === 'all') {
-      return MASTER_DEPARTMENTS;
-    }
-    const deptsInCompany = MASTER_DEPARTMENTS.filter((d) => d.companyId === activeCompanyId);
-    if (roleTier === 'supervisor' && user?.department) {
-      // Supervisor locked to specific department matching user profile or first matching
-      const userDept = deptsInCompany.find(
-        (d) => d.name.toLowerCase() === user.department.toLowerCase()
-      );
-      return userDept ? [userDept] : [deptsInCompany[0]];
-    }
-    return deptsInCompany;
-  }, [activeCompanyId, roleTier, user?.department]);
+    return departments.filter((d) => d.companyId === activeCompanyId);
+  }, [departments, activeCompanyId]);
 
-  // Active Department ID
-  const [activeDepartmentId, setActiveDepartmentIdState] = useState<string>(() => {
+  const [selectedDepartmentId, setSelectedDepartmentIdState] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const saved = sessionStorage.getItem(STORAGE_KEY_DEPARTMENT);
       if (saved) return saved;
@@ -128,65 +125,68 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'all';
   });
 
-  // Cascade department when company changes
-  const setActiveCompanyId = useCallback((newCompId: string) => {
-    setActiveCompanyIdState(newCompId);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem(STORAGE_KEY_COMPANY, newCompId);
-    }
+  // Always resolve department safely within the active company
+  const activeDepartmentId = useMemo(() => {
+    if (!isHydrated || selectedDepartmentId === 'all') return 'all';
+    const belongsToCompany = departments.some(
+      (d) => d.companyId === activeCompanyId && d.id === selectedDepartmentId
+    );
+    return belongsToCompany ? selectedDepartmentId : 'all';
+  }, [isHydrated, selectedDepartmentId, departments, activeCompanyId]);
 
-    // Cascade validate department
-    setActiveDepartmentIdState((prevDeptId) => {
-      if (prevDeptId === 'all') return 'all';
-      const isValidInNewCompany = MASTER_DEPARTMENTS.some(
-        (d) => (newCompId === 'all' || d.companyId === newCompId) && d.id === prevDeptId
-      );
-      const nextDept = isValidInNewCompany ? prevDeptId : 'all';
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, nextDept);
+  useEffect(() => {
+    if (isHydrated && typeof window !== 'undefined') {
+      sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, activeDepartmentId);
+    }
+  }, [activeDepartmentId, isHydrated]);
+
+  const setActiveCompanyId = useCallback(
+    (requestedCompId: string) => {
+      // Security enforcement: ignore unauthorized company switches or 'all' requests
+      if (requestedCompId !== assignedCompanyId) {
+        return;
       }
-      return nextDept;
-    });
-  }, []);
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+      }
+    },
+    [assignedCompanyId]
+  );
 
-  const setActiveDepartmentId = useCallback((newDeptId: string) => {
-    setActiveDepartmentIdState(newDeptId);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, newDeptId);
-    }
-  }, []);
+  const setActiveDepartmentId = useCallback(
+    (newDeptId: string) => {
+      if (newDeptId !== 'all') {
+        const belongsToCompany = departments.some(
+          (d) => d.companyId === activeCompanyId && d.id === newDeptId
+        );
+        if (!belongsToCompany) return;
+      }
+      setSelectedDepartmentIdState(newDeptId);
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, newDeptId);
+      }
+    },
+    [activeCompanyId, departments]
+  );
 
   const resetScope = useCallback(() => {
-    const defaultComp = allowedCompanies[0]?.id || MASTER_COMPANIES[0].id;
-    setActiveCompanyId(roleTier === 'developer' ? 'all' : defaultComp);
-    setActiveDepartmentId('all');
-  }, [allowedCompanies, roleTier, setActiveCompanyId, setActiveDepartmentId]);
-
-  // Enforce tier lock if user changes
-  useEffect(() => {
-    if (roleTier === 'supervisor') {
-      const lockedComp = MASTER_COMPANIES[0].id;
-      setActiveCompanyIdState(lockedComp);
-      const matchedDept = MASTER_DEPARTMENTS.find(
-        (d) => d.companyId === lockedComp && d.name.toLowerCase() === (user?.department || '').toLowerCase()
-      ) || MASTER_DEPARTMENTS.find((d) => d.companyId === lockedComp);
-      if (matchedDept) {
-        setActiveDepartmentIdState(matchedDept.id);
-      }
-    } else if (roleTier === 'admin') {
-      if (activeCompanyId === 'all') {
-        setActiveCompanyIdState(MASTER_COMPANIES[0].id);
-      }
+    setSelectedDepartmentIdState('all');
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+      sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, 'all');
     }
-  }, [roleTier, user?.department]);
+  }, [assignedCompanyId]);
 
   const activeCompany = useMemo(() => {
-    return MASTER_COMPANIES.find((c) => c.id === activeCompanyId) || null;
-  }, [activeCompanyId]);
+    return companies.find((c) => c.id === activeCompanyId) || allowedCompanies[0] || null;
+  }, [companies, allowedCompanies, activeCompanyId]);
 
   const activeDepartment = useMemo(() => {
-    return MASTER_DEPARTMENTS.find((d) => d.id === activeDepartmentId) || null;
-  }, [activeDepartmentId]);
+    if (activeDepartmentId === 'all') return null;
+    return (
+      departments.find((d) => d.id === activeDepartmentId && d.companyId === activeCompanyId) || null
+    );
+  }, [departments, activeDepartmentId, activeCompanyId]);
 
   return (
     <ScopeContext.Provider
@@ -194,6 +194,7 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         roleTier,
         canChangeCompany,
         canChangeDepartment,
+        companies,
         allowedCompanies,
         allowedDepartments,
         activeCompanyId,
@@ -202,6 +203,7 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeDepartment,
         setActiveCompanyId,
         setActiveDepartmentId,
+        refreshCompanies,
         resetScope,
       }}
     >
@@ -217,4 +219,3 @@ export const useAppScope = (): ScopeContextValue => {
   }
   return context;
 };
-

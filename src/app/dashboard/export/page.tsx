@@ -38,14 +38,16 @@ import { Select, SearchableSelect } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/context/ToastContext';
+import { useAppScope } from '@/context/ScopeContext';
 
 type TargetSystem = 'sap' | 'oracle' | 'djp_tax' | 'generic';
 
 export default function ExportIntegrationsPage() {
   const toast = useToast();
+  const { activeCompanyId } = useAppScope();
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationEndpoint[]>(() =>
-    IntegrationService.getIntegrations()
+    IntegrationService.getIntegrations(activeCompanyId)
   );
   const [targetSystem, setTargetSystem] = useState<TargetSystem>('sap');
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
@@ -102,11 +104,11 @@ export default function ExportIntegrationsPage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDocuments(DocumentService.getDocuments());
-      setIntegrations(IntegrationService.getIntegrations());
+      setDocuments(DocumentService.getDocuments(activeCompanyId));
+      setIntegrations(IntegrationService.getIntegrations(activeCompanyId));
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -345,6 +347,7 @@ export default function ExportIntegrationsPage() {
         details: `Ekspor data ${approvedDocs.length} dokumen terverifikasi (${format.toUpperCase()}) untuk sistem target ${targetSystem.toUpperCase()}`,
         status: 'success',
         ipAddress: '127.0.0.1 (Web Demo)',
+        companyId: activeCompanyId,
       });
 
       setIsExporting(false);
@@ -401,8 +404,12 @@ export default function ExportIntegrationsPage() {
 
   const handleConfirmDeleteIntegration = () => {
     if (!deleteTarget) return;
-    IntegrationService.deleteIntegration(deleteTarget.id);
-    setIntegrations(IntegrationService.getIntegrations());
+    const res = IntegrationService.deleteIntegration(deleteTarget.id, undefined, activeCompanyId);
+    if (!res.success) {
+      toast.error(res.error || 'Gagal menghapus konektor.', { title: 'Penghapusan Ditolak' });
+      return;
+    }
+    setIntegrations(IntegrationService.getIntegrations(activeCompanyId));
     toast.success(`Konektor "${deleteTarget.name}" berhasil dihapus.`, { title: 'Konektor Dihapus' });
     setDeleteTarget(null);
   };
@@ -481,18 +488,25 @@ export default function ExportIntegrationsPage() {
     };
 
     if (editingItem) {
-      IntegrationService.updateIntegration(editingItem.id, payload);
+      const res = IntegrationService.updateIntegration(editingItem.id, payload, undefined, activeCompanyId);
+      if (!res.success) {
+        toast.error(res.error || 'Gagal memperbarui konektor.', { title: 'Pembaruan Ditolak' });
+        return;
+      }
       toast.success(`Konektor "${payload.name}" berhasil diperbarui.`, {
         title: 'Konektor Diperbarui',
       });
     } else {
-      IntegrationService.addIntegration(payload);
+      IntegrationService.addIntegration({
+        ...payload,
+        companyId: activeCompanyId,
+      });
       toast.success(`Konektor "${payload.name}" berhasil ditambahkan.`, {
         title: 'Konektor Ditambahkan',
       });
     }
 
-    setIntegrations(IntegrationService.getIntegrations());
+    setIntegrations(IntegrationService.getIntegrations(activeCompanyId));
     setIsModalOpen(false);
   };
 

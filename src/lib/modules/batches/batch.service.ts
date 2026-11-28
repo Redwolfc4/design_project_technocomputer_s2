@@ -1,4 +1,10 @@
-import { STORAGE_KEYS, isClientEnvironment, safeLocalStorageGet, safeLocalStorageSet } from '../storage.base';
+import {
+  STORAGE_KEYS,
+  isClientEnvironment,
+  resolveSessionCompanyId,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+} from '../storage.base';
 import { DocumentType } from '@/types';
 import { AuditService } from '../audit/audit.service';
 
@@ -29,6 +35,8 @@ export const INITIAL_BATCH_ITEMS: BatchItemDraft[] = [
     currency: 'IDR',
     status: 'ready',
     createdAt: new Date().toISOString(),
+    companyId: 'comp-01',
+    department: 'Finance, AP & Tax',
   },
   {
     id: 'batch-draft-02',
@@ -41,28 +49,62 @@ export const INITIAL_BATCH_ITEMS: BatchItemDraft[] = [
     currency: 'IDR',
     status: 'draft',
     createdAt: new Date().toISOString(),
+    companyId: 'comp-01',
+    department: 'Procurement & Vendor Management',
+  },
+  {
+    id: 'batch-draft-nls-01',
+    fileName: 'Waybill_Armada_Surabaya_03.pdf',
+    fileSize: 1960000,
+    documentType: 'commercial_invoice',
+    vendorName: 'PT Armada Trans Nusantara',
+    fileNumber: 'INV/NLS/BATCH-204',
+    nominal: 28400000,
+    currency: 'IDR',
+    status: 'ready',
+    createdAt: new Date().toISOString(),
+    companyId: 'comp-02',
+    department: 'Operations & Fleet Logistics',
   },
 ];
 
 export class BatchService {
-  static getBatches(): BatchItemDraft[] {
+  private static getAllRawBatches(): BatchItemDraft[] {
     if (!isClientEnvironment()) return INITIAL_BATCH_ITEMS;
     const stored = localStorage.getItem(STORAGE_KEYS.BATCHES);
     if (stored === null) {
       safeLocalStorageSet(STORAGE_KEYS.BATCHES, INITIAL_BATCH_ITEMS);
       return INITIAL_BATCH_ITEMS;
     }
-    return safeLocalStorageGet<BatchItemDraft[]>(STORAGE_KEYS.BATCHES, INITIAL_BATCH_ITEMS);
+    const parsed = safeLocalStorageGet<BatchItemDraft[]>(STORAGE_KEYS.BATCHES, INITIAL_BATCH_ITEMS);
+    return parsed.map((b) => (b.companyId ? b : { ...b, companyId: 'comp-01' }));
+  }
+
+  static getBatches(companyId?: string): BatchItemDraft[] {
+    const all = this.getAllRawBatches();
+    const targetCompanyId =
+      companyId && companyId !== 'all'
+        ? companyId
+        : isClientEnvironment()
+        ? resolveSessionCompanyId()
+        : undefined;
+
+    if (!targetCompanyId) return all;
+    return all.filter((b) => b.companyId === targetCompanyId);
   }
 
   static addBatchDraft(
     item: Omit<BatchItemDraft, 'id' | 'createdAt'>,
     actorName = 'Operator Batch'
   ): { success: boolean; item: BatchItemDraft } {
-    const batches = this.getBatches();
+    const resolvedCompanyId =
+      item.companyId && item.companyId !== 'all' ? item.companyId : resolveSessionCompanyId();
+
+    const batches = this.getAllRawBatches();
     const newItem: BatchItemDraft = {
       ...item,
-      id: `batch-${Date.now().toString().slice(-6)}`,
+      companyId: resolvedCompanyId,
+      id: `batch-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 4)}`,
       createdAt: new Date().toISOString(),
     };
     batches.unshift(newItem);
@@ -71,13 +113,15 @@ export class BatchService {
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'document_reviewer',
-      action: 'BATCH_DRAFT_CREATED' as any,
-      resourceType: 'system' as any,
+      action: 'BATCH_DRAFT_CREATED',
+      resourceType: 'batch',
       resourceId: newItem.id,
       resourceName: newItem.fileName,
       details: `Menambahkan draf batch berkas: ${newItem.fileName} (${newItem.vendorName})`,
       status: 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: newItem.companyId,
+      department: newItem.department,
     });
 
     return { success: true, item: newItem };
@@ -86,37 +130,61 @@ export class BatchService {
   static updateBatchDraft(
     id: string,
     updates: Partial<Omit<BatchItemDraft, 'id' | 'createdAt'>>,
-    actorName = 'Operator Batch'
+    actorName = 'Operator Batch',
+    companyId?: string
   ): { success: boolean; item?: BatchItemDraft; error?: string } {
-    const batches = this.getBatches();
+    const scopedCompanyId =
+      companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const batches = this.getAllRawBatches();
     const index = batches.findIndex((b) => b.id === id);
     if (index === -1) {
       return { success: false, error: 'Draf batch tidak ditemukan.' };
     }
+    if (batches[index].companyId !== scopedCompanyId) {
+      return {
+        success: false,
+        error: 'Akses ditolak: Draf batch milik perusahaan lain.',
+      };
+    }
 
-    const updated = { ...batches[index], ...updates };
+    const updated: BatchItemDraft = {
+      ...batches[index],
+      ...updates,
+      companyId: batches[index].companyId,
+    };
     batches[index] = updated;
     safeLocalStorageSet(STORAGE_KEYS.BATCHES, batches);
 
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'document_reviewer',
-      action: 'BATCH_DRAFT_UPDATED' as any,
-      resourceType: 'system' as any,
+      action: 'BATCH_DRAFT_UPDATED',
+      resourceType: 'batch',
       resourceId: updated.id,
       resourceName: updated.fileName,
       details: `Memperbarui parameter draf batch: ${updated.fileName}`,
       status: 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: updated.companyId,
+      department: updated.department,
     });
 
     return { success: true, item: updated };
   }
 
-  static deleteBatchDraft(id: string, actorName = 'Operator Batch'): { success: boolean; error?: string } {
-    const batches = this.getBatches();
+  static deleteBatchDraft(
+    id: string,
+    actorName = 'Operator Batch',
+    companyId?: string
+  ): { success: boolean; error?: string } {
+    const scopedCompanyId =
+      companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const batches = this.getAllRawBatches();
     const target = batches.find((b) => b.id === id);
     if (!target) return { success: false, error: 'Draf batch tidak ditemukan.' };
+    if (target.companyId !== scopedCompanyId) {
+      return { success: false, error: 'Akses ditolak: Draf batch milik perusahaan lain.' };
+    }
 
     const filtered = batches.filter((b) => b.id !== id);
     safeLocalStorageSet(STORAGE_KEYS.BATCHES, filtered);
@@ -124,16 +192,17 @@ export class BatchService {
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'document_reviewer',
-      action: 'BATCH_DRAFT_DELETED' as any,
-      resourceType: 'system' as any,
+      action: 'BATCH_DRAFT_DELETED',
+      resourceType: 'batch',
       resourceId: target.id,
       resourceName: target.fileName,
       details: `Menghapus draf batch berkas: ${target.fileName}`,
       status: 'warning',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: target.companyId,
+      department: target.department,
     });
 
     return { success: true };
   }
 }
-

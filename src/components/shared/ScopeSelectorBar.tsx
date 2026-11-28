@@ -28,14 +28,12 @@ export const ScopeSelectorBar: React.FC<ScopeSelectorBarProps> = ({
   } = useAppScope();
 
   const companyOptions: SelectOption[] = useMemo(
-    () => [
-      { value: 'all', label: 'Semua Perusahaan (Global)', badge: 'Global' },
-      ...allowedCompanies.map((c) => ({
+    () =>
+      allowedCompanies.map((c) => ({
         value: c.id,
         label: compact ? c.code : c.name,
         badge: compact ? undefined : c.code,
       })),
-    ],
     [allowedCompanies, compact]
   );
 

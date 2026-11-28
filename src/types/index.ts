@@ -24,6 +24,22 @@ export type UserRole =
   | 'document_reviewer'
   | 'auditor';
 
+export interface CompanyScope {
+  id: string;
+  name: string;
+  code: string;
+  taxId: string;
+  address?: string;
+  createdAt?: string;
+}
+
+export interface DepartmentScope {
+  id: string;
+  companyId: string;
+  name: string;
+  code: string;
+}
+
 export interface UserPersona {
   id: string;
   name: string;
@@ -32,6 +48,7 @@ export interface UserPersona {
   roleTitle: string;
   avatar: string;
   department: string;
+  companyId?: string;
   permissions: string[];
 }
 
@@ -215,6 +232,7 @@ export interface WebhookConfig {
 }
 
 export interface WorkspaceSettings {
+  companyId?: string;
   workspaceName: string;
   companyName: string;
   taxId: string; // NPWP Perusahaan

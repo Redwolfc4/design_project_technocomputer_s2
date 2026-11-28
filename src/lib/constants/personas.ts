@@ -9,6 +9,7 @@ export const DEMO_PERSONAS: Record<string, UserPersona> = {
     roleTitle: 'Chief Information & Security Officer',
     avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
     department: 'Enterprise IT & Security',
+    companyId: 'comp-01',
     permissions: ['all', 'admin', 'manage_users', 'system_config', 'approve_any', 'export_all'],
   },
   finance_supervisor: {
@@ -19,6 +20,7 @@ export const DEMO_PERSONAS: Record<string, UserPersona> = {
     roleTitle: 'Finance & Tax Operations Supervisor',
     avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80',
     department: 'Finance, AP & Tax',
+    companyId: 'comp-01',
     permissions: ['view_dashboard', 'verify_documents', 'approve_documents', 'reject_documents', 'export_reports', 'manage_workflows'],
   },
   document_reviewer: {
@@ -29,6 +31,7 @@ export const DEMO_PERSONAS: Record<string, UserPersona> = {
     roleTitle: 'Senior Document Verification Specialist',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
     department: 'Accounts Payable Operation',
+    companyId: 'comp-01',
     permissions: ['view_dashboard', 'upload_documents', 'verify_documents', 'edit_fields', 'save_draft'],
   },
   auditor: {
@@ -39,6 +42,7 @@ export const DEMO_PERSONAS: Record<string, UserPersona> = {
     roleTitle: 'External Compliance & Tax Auditor',
     avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80',
     department: 'Risk Management & Audit',
+    companyId: 'comp-01',
     permissions: ['view_dashboard', 'view_all_documents', 'view_audit_trail', 'export_audit_logs'],
   },
 };

@@ -728,10 +728,6 @@ video {
   top: 0.5rem;
 }
 
-.top-3 {
-  top: 0.75rem;
-}
-
 .top-4 {
   top: 1rem;
 }
@@ -1000,8 +996,8 @@ video {
   height: 2.25rem;
 }
 
-.h-\[200px\] {
-  height: 200px;
+.h-\[192px\] {
+  height: 192px;
 }
 
 .h-auto {
@@ -1176,12 +1172,12 @@ video {
   width: 2.25rem;
 }
 
-.w-\[1px\] {
-  width: 1px;
+.w-\[192px\] {
+  width: 192px;
 }
 
-.w-\[200px\] {
-  width: 200px;
+.w-\[1px\] {
+  width: 1px;
 }
 
 .w-\[330px\] {
@@ -2751,6 +2747,10 @@ video {
   padding-top: 1rem;
 }
 
+.pt-5 {
+  padding-top: 1.25rem;
+}
+
 .pt-6 {
   padding-top: 1.5rem;
 }
@@ -3057,6 +3057,11 @@ video {
 .text-indigo-700 {
   --tw-text-opacity: 1;
   color: rgb(67 56 202 / var(--tw-text-opacity, 1));
+}
+
+.text-neutral-700 {
+  --tw-text-opacity: 1;
+  color: rgb(64 64 64 / var(--tw-text-opacity, 1));
 }
 
 .text-neutral-900 {
@@ -3392,6 +3397,10 @@ video {
   grid-template-columns: repeat(auto-fit,minmax(0,1fr));
 }
 
+.\[overflow-wrap\:anywhere\] {
+  overflow-wrap: anywhere;
+}
+
 :root {
   --primary: #4F46E5;
   --primary-hover: #4338CA;
@@ -3629,6 +3638,11 @@ body {
   background-color: rgb(224 231 255 / var(--tw-bg-opacity, 1));
 }
 
+.hover\:bg-indigo-50:hover {
+  --tw-bg-opacity: 1;
+  background-color: rgb(238 242 255 / var(--tw-bg-opacity, 1));
+}
+
 .hover\:bg-neutral-100:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(245 245 245 / var(--tw-bg-opacity, 1));
@@ -3682,6 +3696,11 @@ body {
 .hover\:bg-slate-700:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(51 65 85 / var(--tw-bg-opacity, 1));
+}
+
+.hover\:bg-slate-800:hover {
+  --tw-bg-opacity: 1;
+  background-color: rgb(30 41 59 / var(--tw-bg-opacity, 1));
 }
 
 .hover\:bg-white:hover {
@@ -4144,6 +4163,11 @@ body {
   color: rgb(245 245 245 / var(--tw-text-opacity, 1));
 }
 
+.dark\:text-neutral-300:is(.dark *) {
+  --tw-text-opacity: 1;
+  color: rgb(212 212 212 / var(--tw-text-opacity, 1));
+}
+
 .dark\:text-rose-400:is(.dark *) {
   --tw-text-opacity: 1;
   color: rgb(251 113 133 / var(--tw-text-opacity, 1));
@@ -4325,6 +4349,10 @@ body {
     padding: 2.5rem;
   }
 
+  .sm\:p-3\.5 {
+    padding: 0.875rem;
+  }
+
   .sm\:p-4 {
     padding: 1rem;
   }
@@ -4401,6 +4429,11 @@ body {
   .sm\:text-sm {
     font-size: 0.875rem;
     line-height: 1.25rem;
+  }
+
+  .sm\:text-xl {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
   }
 }
 
@@ -4527,12 +4560,12 @@ body {
     min-height: 0px;
   }
 
-  .xl\:w-72 {
-    width: 18rem;
+  .xl\:w-64 {
+    width: 16rem;
   }
 
-  .xl\:w-96 {
-    width: 24rem;
+  .xl\:w-\[340px\] {
+    width: 340px;
   }
 
   .xl\:flex-row {
@@ -4575,10 +4608,44 @@ body {
     padding-left: 2.5rem;
     padding-right: 2.5rem;
   }
+
+  .xl\:px-6 {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
 }
 
 @media (min-width: 1536px) {
-  .\32xl\:w-80 {
-    width: 20rem;
+  .\32xl\:h-\[180px\] {
+    height: 180px;
+  }
+
+  .\32xl\:w-72 {
+    width: 18rem;
+  }
+
+  .\32xl\:w-96 {
+    width: 24rem;
+  }
+
+  .\32xl\:w-\[180px\] {
+    width: 180px;
+  }
+
+  .\32xl\:flex-row {
+    flex-direction: row;
+  }
+
+  .\32xl\:p-6 {
+    padding: 1.5rem;
+  }
+
+  .\32xl\:p-8 {
+    padding: 2rem;
+  }
+
+  .\32xl\:px-10 {
+    padding-left: 2.5rem;
+    padding-right: 2.5rem;
   }
 }

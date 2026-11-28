@@ -4,8 +4,11 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/shared/BrandLogo';
-import { EyeIcon, CheckCircleIcon, ArrowRightIcon } from '@/components/ui/icons';
+import { EyeIcon, CheckCircleIcon, ArrowRightIcon, BuildingIcon } from '@/components/ui/icons';
+import { Select } from '@/components/ui/Select';
 import { MockAuthService } from '@/lib/services/mockAuth';
+import { CompanyService } from '@/lib/modules/companies/company.service';
+import { CompanyScope } from '@/types';
 import { useToast } from '@/context/ToastContext';
 
 interface LoginFormProps {
@@ -16,6 +19,8 @@ interface LoginFormProps {
 export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo = false }) => {
   const router = useRouter();
   const toast = useToast();
+  const [companies] = useState<CompanyScope[]>(() => CompanyService.getCompanies());
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => CompanyService.getCompanies()[0]?.id || 'comp-01');
   const [email, setEmail] = useState(() => MockAuthService.getRememberEmail() || 'finance@nusantara-tech.co.id');
   const [password, setPassword] = useState('EnterprisePass2026!');
   const [showPassword, setShowPassword] = useState(false);
@@ -58,13 +63,27 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
     }
 
     setTimeout(() => {
-      MockAuthService.loginAccount(trimmedEmail);
-      toast.success(`Selamat datang kembali di workspace DokumenAI Enterprise (${trimmedEmail}).`, {
+      const res = MockAuthService.authenticateAccount(trimmedEmail, {
+        companyId: selectedCompanyId,
+      });
+
+      if (!res.success || !res.user) {
+        setIsLoading(false);
+        const err = res.error || 'Autentikasi lintas perusahaan ditolak.';
+        setErrorMsg(err);
+        toast.error(err, {
+          title: 'Isolasi Tenant Aktif',
+          badge: isDemo ? 'Demo Sandbox' : 'Keamanan Perusahaan',
+        });
+        return;
+      }
+
+      toast.success(`Masuk ke workspace terisolasi ${res.user.companyName} (${res.user.email}).`, {
         title: 'Login Berhasil',
         badge: isDemo ? 'Demo Sandbox' : 'Akun Enterprise',
       });
       router.push('/dashboard');
-    }, 600);
+    }, 500);
   };
 
   return (
@@ -77,7 +96,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
             Welcome Back
           </h2>
           <p className="text-xs text-[#64748B]">
-            Sign in to your enterprise workspace to access intelligent processing
+            Sign in to your isolated corporate workspace with strict per-company data scope
           </p>
         </div>
 
@@ -90,6 +109,33 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
 
         {/* Login Form */}
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-[#475569] inline-flex items-center gap-1.5">
+                <BuildingIcon className="w-3.5 h-3.5 text-[#4F46E5]" />
+                <span>Workspace Perusahaan (Company)</span>
+              </label>
+              <button
+                type="button"
+                onClick={onSwitchToRegister}
+                className="text-[11px] font-bold text-[#4F46E5] hover:underline cursor-pointer"
+              >
+                + Tambah Company Baru
+              </button>
+            </div>
+            <Select<string>
+              value={selectedCompanyId}
+              onChange={(val) => setSelectedCompanyId(val)}
+              options={companies.map((c) => ({
+                value: c.id,
+                label: c.name,
+                description: `NPWP: ${c.taxId}`,
+                badge: c.code,
+              }))}
+              aria-label="Pilih Workspace Perusahaan"
+            />
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-[#475569]">Email Address</label>
             <input
@@ -157,7 +203,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
               </span>
             ) : (
               <>
-                <span>Sign In to Workspace</span>
+                <span>Sign In to Isolated Workspace</span>
                 <ArrowRightIcon className="w-4 h-4" />
               </>
             )}
@@ -168,13 +214,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
       {/* Switch to Register Banner */}
       <div className="pt-6 border-t border-[#E2E8F0] text-center space-y-2">
         <p className="text-xs text-[#64748B]">
-          Don&apos;t have an account?{' '}
+          Belum punya akun atau ingin mendaftarkan perusahaan baru?{' '}
           <button
             type="button"
             onClick={onSwitchToRegister}
             className="font-bold text-[#4F46E5] hover:underline cursor-pointer"
           >
-            Create Account
+            Create Account & Company
           </button>
         </p>
 
@@ -209,4 +255,3 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSwitchToRegister, isDemo
     </div>
   );
 };
-

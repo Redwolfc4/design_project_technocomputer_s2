@@ -33,17 +33,24 @@ import {
 export default function UsersManagementPage() {
   const {
     activeCompanyId,
+    activeCompany,
     setActiveCompanyId,
     allowedCompanies,
     canChangeCompany,
-    setActiveDepartmentId,
     allowedDepartments,
     canChangeDepartment,
     activeDepartment,
   } = useAppScope();
   const toast = useToast();
-  // Master data state
-  const [users, setUsers] = useState<RBACMember[]>(() => MemberService.getMembers());
+  // Master data state strictly scoped per company
+  const [users, setUsers] = useState<RBACMember[]>(() => MemberService.getMembers(activeCompanyId));
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setUsers(MemberService.getMembers(activeCompanyId));
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeCompanyId]);
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,11 +155,8 @@ export default function UsersManagementPage() {
   // Filter & Search Logic
   const filteredUsers = useMemo(() => {
     return users.filter((user) => {
-      // 0. Scope Isolation: Company & Department
-      if (activeCompanyId !== 'all') {
-        const userComp = user.companyId || 'comp-01';
-        if (userComp !== activeCompanyId) return false;
-      }
+      // 0. Strict Scope Isolation: Company & Department
+      if (user.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         if (user.department.toLowerCase() !== activeDepartment.name.toLowerCase()) {
           return false;
@@ -317,6 +321,7 @@ export default function UsersManagementPage() {
       name: formData.name.trim(),
       email: formData.email.trim().toLowerCase(),
       department: formData.department.trim(),
+      companyId: activeCompanyId,
       role: 'custom_member',
       roleTitle: formData.roleTitle.trim(),
       status: formData.status,
@@ -328,9 +333,9 @@ export default function UsersManagementPage() {
       return;
     }
 
-    setUsers(MemberService.getMembers());
+    setUsers(MemberService.getMembers(activeCompanyId));
     setIsAddOpen(false);
-    toast.success(`Anggota "${formData.name.trim()}" berhasil ditambahkan ke tim RBAC!`, {
+    toast.success(`Anggota "${formData.name.trim()}" berhasil ditambahkan ke tim RBAC ${activeCompany?.code || ''}!`, {
       title: 'Anggota Ditambahkan',
     });
   };
@@ -346,21 +351,26 @@ export default function UsersManagementPage() {
       return;
     }
 
-    const res = MemberService.updateMember(editUser.id, {
-      name: formData.name.trim(),
-      email: formData.email.trim().toLowerCase(),
-      department: formData.department.trim(),
-      roleTitle: formData.roleTitle.trim(),
-      status: formData.status,
-      permissions: formData.permissions,
-    });
+    const res = MemberService.updateMember(
+      editUser.id,
+      {
+        name: formData.name.trim(),
+        email: formData.email.trim().toLowerCase(),
+        department: formData.department.trim(),
+        roleTitle: formData.roleTitle.trim(),
+        status: formData.status,
+        permissions: formData.permissions,
+      },
+      undefined,
+      activeCompanyId
+    );
 
     if (!res.success) {
       toast.error(res.error || 'Gagal memperbarui data.', { title: 'Pembaruan Gagal' });
       return;
     }
 
-    setUsers(MemberService.getMembers());
+    setUsers(MemberService.getMembers(activeCompanyId));
     setEditUser(null);
     toast.success(`Data anggota "${formData.name.trim()}" berhasil diperbarui!`, {
       title: 'Perubahan Disimpan',
@@ -370,12 +380,12 @@ export default function UsersManagementPage() {
   // Delete User
   const handleDeleteConfirm = () => {
     if (!deleteUser) return;
-    const res = MemberService.deleteMember(deleteUser.id);
+    const res = MemberService.deleteMember(deleteUser.id, undefined, activeCompanyId);
     if (!res.success) {
       toast.error(res.error || 'Gagal menghapus anggota.', { title: 'Penghapusan Gagal' });
       return;
     }
-    setUsers(MemberService.getMembers());
+    setUsers(MemberService.getMembers(activeCompanyId));
     toast.success(`Anggota "${deleteUser.name}" berhasil dihapus dari sistem!`, {
       title: 'Anggota Dihapus',
     });
@@ -384,12 +394,12 @@ export default function UsersManagementPage() {
 
   // Toggle User Status (Aktif <-> Nonaktif)
   const handleToggleStatus = (targetUser: RBACMember) => {
-    const res = MemberService.toggleStatus(targetUser.id);
+    const res = MemberService.toggleStatus(targetUser.id, undefined, activeCompanyId);
     if (!res.success) {
       toast.error(res.error || 'Gagal mengubah status.', { title: 'Perubahan Status Gagal' });
       return;
     }
-    setUsers(MemberService.getMembers());
+    setUsers(MemberService.getMembers(activeCompanyId));
     const nextStatus = targetUser.status === 'Aktif' ? 'Nonaktif' : 'Aktif';
     toast.success(`Status "${targetUser.name}" berhasil diubah menjadi ${nextStatus}!`, {
       title: 'Status Diperbarui',
@@ -826,6 +836,15 @@ export default function UsersManagementPage() {
           maxWidth="lg"
         >
           <div className="space-y-5">
+            <div className="p-3 rounded-lg bg-[#EEF2FF] border border-indigo-200 flex items-center justify-between text-xs">
+              <div>
+                <span className="text-[10px] font-bold text-[#4F46E5] uppercase block">Perusahaan (Company Scope)</span>
+                <span className="font-bold text-[#0F172A]">{activeCompany?.name || viewUser.companyId}</span>
+              </div>
+              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-white text-[#4F46E5] border border-indigo-200">
+                {activeCompany?.code || 'TENANT'}
+              </span>
+            </div>
             <div className="grid grid-cols-2 gap-4 text-xs">
               <div className="p-3 rounded-lg bg-[#FAFAFF] border border-[#E2E8F0] space-y-1">
                 <span className="text-[10px] font-bold text-[#64748B] uppercase">Departemen</span>
@@ -903,6 +922,21 @@ export default function UsersManagementPage() {
           maxWidth="xl"
         >
           <form onSubmit={editUser ? handleEditSubmit : handleAddSubmit} noValidate className="space-y-4">
+              {/* Locked Company Scope Indicator */}
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
+                    Perusahaan Penugasan (Scope Otomatis)
+                  </span>
+                  <span className="text-xs font-bold text-[#0F172A]">
+                    {activeCompany?.name || 'Perusahaan Aktif'}
+                  </span>
+                </div>
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 shrink-0">
+                  {activeCompany?.code || activeCompanyId}
+                </span>
+              </div>
+
               {/* Field 1: Nama Lengkap */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#0F172A] block">

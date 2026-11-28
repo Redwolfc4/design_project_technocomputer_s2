@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Topbar } from '@/components/layout/Topbar';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionHeader } from '@/components/shared/SectionHeader';
@@ -33,7 +33,16 @@ type QuickPeriod = 'all' | '7d' | '30d';
 export default function AnalyticsDashboardPage() {
   const toast = useToast();
   const { activeCompanyId, activeDepartment } = useAppScope();
-  const [documents] = useState<DocumentRecord[]>(() => DocumentService.getDocuments());
+  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
+    DocumentService.getDocuments(activeCompanyId)
+  );
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDocuments(DocumentService.getDocuments(activeCompanyId));
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [activeCompanyId]);
   const [quickPeriod, setQuickPeriod] = useState<QuickPeriod>('all');
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'all' });
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -58,7 +67,7 @@ export default function AnalyticsDashboardPage() {
 
   const filteredDocuments = useMemo(() => {
     return documents.filter((d) => {
-      if (activeCompanyId !== 'all' && d.companyId && d.companyId !== activeCompanyId) return false;
+      if (d.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all' && d.department) {
         if (d.department.toLowerCase() !== activeDepartment.name.toLowerCase()) return false;
       }

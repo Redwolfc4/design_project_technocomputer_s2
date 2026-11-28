@@ -56,7 +56,9 @@ function DocumentRepositoryContent() {
   } = useAppScope();
   const toast = useToast();
   const searchParams = useSearchParams();
-  const [documents, setDocuments] = useState<DocumentRecord[]>(() => DocumentService.getDocuments());
+  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
+    DocumentService.getDocuments(activeCompanyId)
+  );
   const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get('status') || 'all');
   const [typeFilter, setTypeFilter] = useState<string>(() => searchParams.get('type') || 'all');
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'all' });
@@ -107,10 +109,10 @@ function DocumentRepositoryContent() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDocuments(DocumentService.getDocuments());
+      setDocuments(DocumentService.getDocuments(activeCompanyId));
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [activeCompanyId]);
 
   const handleOpenEdit = (doc: DocumentRecord) => {
     if (doc.status === 'approved' || doc.status === 'rejected') {
@@ -155,20 +157,25 @@ function DocumentRepositoryContent() {
       return;
     }
 
-    const res = DocumentService.updateMetadata(editDoc.id, {
-      fileNumber: trimmedNumber,
-      vendorName: trimmedVendor,
-      vendorTaxId: editFormData.vendorTaxId.trim(),
-      totalAmount: parsed.amount,
-      notes: editFormData.notes.trim() || undefined,
-    });
+    const res = DocumentService.updateMetadata(
+      editDoc.id,
+      {
+        fileNumber: trimmedNumber,
+        vendorName: trimmedVendor,
+        vendorTaxId: editFormData.vendorTaxId.trim(),
+        totalAmount: parsed.amount,
+        notes: editFormData.notes.trim() || undefined,
+      },
+      undefined,
+      activeCompanyId
+    );
 
     if (!res.success) {
       toast.error(res.error || 'Gagal memperbarui metadata.', { title: 'Pembaruan Gagal' });
       return;
     }
 
-    setDocuments(DocumentService.getDocuments());
+    setDocuments(DocumentService.getDocuments(activeCompanyId));
     setEditDoc(null);
     toast.success(`Metadata dokumen ${trimmedNumber} berhasil diperbarui!`, {
       title: 'Metadata Disimpan',
@@ -177,13 +184,13 @@ function DocumentRepositoryContent() {
 
   const handleDeleteConfirm = () => {
     if (!deleteDoc) return;
-    const res = DocumentService.deleteDocument(deleteDoc.id);
+    const res = DocumentService.deleteDocument(deleteDoc.id, undefined, activeCompanyId);
     if (!res.success) {
       toast.error(res.error || 'Gagal menghapus dokumen.', { title: 'Penghapusan Gagal' });
       return;
     }
 
-    setDocuments(DocumentService.getDocuments());
+    setDocuments(DocumentService.getDocuments(activeCompanyId));
     toast.success(`Dokumen ${deleteDoc.fileNumber} berhasil dihapus dari repositori.`, {
       title: 'Dokumen Dihapus',
     });
@@ -199,11 +206,8 @@ function DocumentRepositoryContent() {
 
   const filteredDocs = useMemo(() => {
     return documents.filter((doc) => {
-      // 0. Scope Filtering: Company & Department Isolation
-      if (activeCompanyId !== 'all') {
-        const docCompanyId = doc.companyId || 'comp-01';
-        if (docCompanyId !== activeCompanyId) return false;
-      }
+      // 0. Strict Company & Department Isolation
+      if (doc.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const docDept = doc.department;
         if (docDept && docDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -493,12 +497,12 @@ function DocumentRepositoryContent() {
         icon: <CheckCircleIcon className="w-4 h-4 text-emerald-600" />,
         disabled: (doc) => doc.status === 'approved' || doc.status === 'rejected',
         onSelect: (doc) => {
-          const res = DocumentService.updateStatus(doc.id, 'approved', 'Reviewer Tim');
+          const res = DocumentService.updateStatus(doc.id, 'approved', 'Reviewer Tim', undefined, activeCompanyId);
           if (!res.success) {
             toast.error(res.error || 'Gagal menyetujui dokumen.', { title: 'Persetujuan Gagal' });
             return;
           }
-          setDocuments(DocumentService.getDocuments());
+          setDocuments(DocumentService.getDocuments(activeCompanyId));
           toast.success(`Dokumen ${doc.fileNumber} berhasil disetujui!`, {
             title: 'Dokumen Disetujui',
           });
@@ -515,13 +519,14 @@ function DocumentRepositoryContent() {
             doc.id,
             'rejected',
             'Reviewer Tim',
-            'Ditolak cepat melalui repositori dokumen'
+            'Ditolak cepat melalui repositori dokumen',
+            activeCompanyId
           );
           if (!res.success) {
             toast.error(res.error || 'Gagal menolak dokumen.', { title: 'Penolakan Gagal' });
             return;
           }
-          setDocuments(DocumentService.getDocuments());
+          setDocuments(DocumentService.getDocuments(activeCompanyId));
           toast.error(`Dokumen ${doc.fileNumber} berhasil ditolak.`, {
             title: 'Dokumen Ditolak',
           });

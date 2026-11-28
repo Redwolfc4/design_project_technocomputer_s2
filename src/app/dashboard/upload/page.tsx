@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Topbar } from '@/components/layout/Topbar';
 import { DocumentService } from '@/lib/modules/documents/document.service';
-import { BatchService, BatchItemDraft, INITIAL_BATCH_ITEMS } from '@/lib/modules/batches/batch.service';
+import { BatchService, BatchItemDraft } from '@/lib/modules/batches/batch.service';
 import { DocumentRecord, DocumentType } from '@/types';
 import { formatIDR, getDocumentTypeLabel, getStatusBadgeInfo } from '@/lib/utils/formatters';
 import {
@@ -57,7 +57,11 @@ const DEFAULT_FORM_VALUES: {
   nominal: '35000000',
 };
 
-function createDocumentFromBatchDraft(item: BatchItemDraft): DocumentRecord {
+function createDocumentFromBatchDraft(
+  item: BatchItemDraft,
+  companyId: string,
+  defaultDepartment?: string
+): DocumentRecord {
   const nowTs = Date.now();
   const nowIso = new Date(nowTs).toISOString();
   const subtotalVal = item.nominal;
@@ -85,6 +89,8 @@ function createDocumentFromBatchDraft(item: BatchItemDraft): DocumentRecord {
     confidence: 88,
     processingTimeMs: 1200,
     assignedReviewer: 'Rizky Pratama',
+    companyId: item.companyId || companyId,
+    department: item.department || defaultDepartment || 'Finance, AP & Tax',
     isSimulatedAI: true,
     extractionProfile: 'Indonesian Enterprise OCR Standard',
     previewUrl: '/demo-documents/sample-faktur-1.png',
@@ -185,8 +191,10 @@ function DocumentUploadContent() {
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Batch Drafts State
-  const [batchDrafts, setBatchDrafts] = useState<BatchItemDraft[]>(INITIAL_BATCH_ITEMS);
+  // Batch Drafts State (strictly scoped per company)
+  const [batchDrafts, setBatchDrafts] = useState<BatchItemDraft[]>(() =>
+    BatchService.getBatches(activeCompanyId)
+  );
   const [statusFilter, setStatusFilter] = useState<'all' | 'non_draft' | 'draft'>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -217,11 +225,8 @@ function DocumentUploadContent() {
 
   const filteredDrafts = useMemo(() => {
     return batchDrafts.filter((b) => {
-      // 0. Scope Filter
-      if (activeCompanyId !== 'all') {
-        const batchComp = b.companyId || 'comp-01';
-        if (batchComp !== activeCompanyId) return false;
-      }
+      // 0. Strict Company Scope Filter
+      if (b.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const batchDept = b.department;
         if (batchDept && batchDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -333,10 +338,10 @@ function DocumentUploadContent() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setBatchDrafts(BatchService.getBatches());
+      setBatchDrafts(BatchService.getBatches(activeCompanyId));
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     const action = searchParams.get('action');
@@ -526,18 +531,23 @@ function DocumentUploadContent() {
     const trimmedVendor = vendorName.trim();
 
     if (editingDraft) {
-      const res = BatchService.updateBatchDraft(editingDraft.id, {
-        fileName: uploadedFile ? uploadedFile.name : editingDraft.fileName,
-        fileSize: uploadedFile ? uploadedFile.size : editingDraft.fileSize,
-        documentType: selectedType,
-        vendorName: trimmedVendor,
-        fileNumber: trimmedNumber,
-        nominal: num,
-        status: targetStatus,
-      });
+      const res = BatchService.updateBatchDraft(
+        editingDraft.id,
+        {
+          fileName: uploadedFile ? uploadedFile.name : editingDraft.fileName,
+          fileSize: uploadedFile ? uploadedFile.size : editingDraft.fileSize,
+          documentType: selectedType,
+          vendorName: trimmedVendor,
+          fileNumber: trimmedNumber,
+          nominal: num,
+          status: targetStatus,
+        },
+        undefined,
+        activeCompanyId
+      );
 
       if (res.success) {
-        setBatchDrafts(BatchService.getBatches());
+        setBatchDrafts(BatchService.getBatches(activeCompanyId));
         setUploadedFile(null);
         setIsUploadModalOpen(false);
         setEditingDraft(null);
@@ -565,10 +575,12 @@ function DocumentUploadContent() {
       fileNumber: trimmedNumber,
       nominal: num,
       status: targetStatus,
+      companyId: activeCompanyId,
+      department: activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax',
     });
 
     if (res.success) {
-      setBatchDrafts(BatchService.getBatches());
+      setBatchDrafts(BatchService.getBatches(activeCompanyId));
       setUploadedFile(null);
       setIsUploadModalOpen(false);
       toast.success(
@@ -586,8 +598,12 @@ function DocumentUploadContent() {
   };
 
   const handleDeleteBatchDraft = (id: string) => {
-    BatchService.deleteBatchDraft(id);
-    setBatchDrafts(BatchService.getBatches());
+    const res = BatchService.deleteBatchDraft(id, undefined, activeCompanyId);
+    if (!res.success) {
+      toast.error(res.error || 'Gagal menghapus draf batch.', { title: 'Penghapusan Ditolak' });
+      return;
+    }
+    setBatchDrafts(BatchService.getBatches(activeCompanyId));
     toast.success('Berkas berhasil dihapus dari antrean batch.', { title: 'Draf Dihapus' });
   };
 
@@ -678,11 +694,12 @@ function DocumentUploadContent() {
   };
 
   const handleProcessBatchItem = (item: BatchItemDraft) => {
-    const newDoc = createDocumentFromBatchDraft(item);
+    const defaultDept = activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax';
+    const newDoc = createDocumentFromBatchDraft(item, activeCompanyId, defaultDept);
 
     DocumentService.createDocument(newDoc);
-    BatchService.deleteBatchDraft(item.id);
-    setBatchDrafts(BatchService.getBatches());
+    BatchService.deleteBatchDraft(item.id, undefined, activeCompanyId);
+    setBatchDrafts(BatchService.getBatches(activeCompanyId));
     toast.success(`Dokumen ${item.fileNumber} berhasil diproses dan masuk Antrean Verifikasi!`, {
       title: 'Ekstraksi AI Berhasil',
       badge: isDemo ? 'Demo Sandbox' : 'Ekstraksi AI',
@@ -785,6 +802,8 @@ function DocumentUploadContent() {
         confidence: 86,
         processingTimeMs: 1350,
         assignedReviewer: 'Rizky Pratama',
+        companyId: activeCompanyId,
+        department: activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax',
         isSimulatedAI: true,
         extractionProfile: 'Indonesian Commercial Invoice Standard',
         previewUrl: '/demo-documents/sample-faktur-1.png',
@@ -852,8 +871,8 @@ function DocumentUploadContent() {
 
       DocumentService.createDocument(newDoc);
       if (draftBeingProcessed) {
-        BatchService.deleteBatchDraft(draftBeingProcessed.id);
-        setBatchDrafts(BatchService.getBatches());
+        BatchService.deleteBatchDraft(draftBeingProcessed.id, undefined, activeCompanyId);
+        setBatchDrafts(BatchService.getBatches(activeCompanyId));
       }
       setIsProcessing(false);
       setIsUploadModalOpen(false);

@@ -4,13 +4,15 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/shared/BrandLogo';
-import { ArrowRightIcon } from '@/components/ui/icons';
+import { ArrowRightIcon, BuildingIcon, PlusIcon } from '@/components/ui/icons';
+import { Select } from '@/components/ui/Select';
 import { DEMO_PERSONAS } from '@/lib/constants/personas';
 import { formatRoleLabel } from '@/lib/utils/formatters';
 import { MockDocumentService } from '@/lib/mocks/storage';
 import { MockAuthService } from '@/lib/services/mockAuth';
+import { CompanyService } from '@/lib/modules/companies/company.service';
+import { CompanyScope, UserRole } from '@/types';
 import { useToast } from '@/context/ToastContext';
-import { UserRole } from '@/types';
 
 interface DemoLoginFormProps {
   onSwitchToRegister: () => void;
@@ -19,13 +21,46 @@ interface DemoLoginFormProps {
 export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister }) => {
   const router = useRouter();
   const toast = useToast();
+  const [companies, setCompanies] = useState<CompanyScope[]>(() => CompanyService.getCompanies());
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => CompanyService.getCompanies()[0]?.id || 'comp-01');
   const [selectedRole, setSelectedRole] = useState<UserRole>('finance_supervisor');
+  const [showAddCompany, setShowAddCompany] = useState(false);
+  const [newCompanyName, setNewCompanyName] = useState('');
+  const [newCompanyCode, setNewCompanyCode] = useState('');
+  const [newCompanyTaxId, setNewCompanyTaxId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  const handleCreateQuickCompany = () => {
+    const res = CompanyService.createCompany({
+      name: newCompanyName,
+      code: newCompanyCode,
+      taxId: newCompanyTaxId,
+    });
+    if (!res.success || !res.company) {
+      toast.error(res.error || 'Gagal menambahkan perusahaan.', {
+        title: 'Tambah Company Gagal',
+        badge: 'Demo Sandbox',
+      });
+      return;
+    }
+
+    const updatedList = CompanyService.getCompanies();
+    setCompanies(updatedList);
+    setSelectedCompanyId(res.company.id);
+    setNewCompanyName('');
+    setNewCompanyCode('');
+    setNewCompanyTaxId('');
+    setShowAddCompany(false);
+    toast.success(`Perusahaan "${res.company.name}" siap dipakai dengan ruang data terisolasi!`, {
+      title: 'Company Ditambahkan',
+      badge: 'Demo Sandbox',
+    });
+  };
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    const persona = DEMO_PERSONAS[selectedRole];
-    if (!persona) {
+    const basePersona = DEMO_PERSONAS[selectedRole];
+    if (!basePersona) {
       toast.error('Peran demo tidak ditemukan. Silakan pilih peran lain.', {
         title: 'Sesi Demo Gagal',
         badge: 'Demo Sandbox',
@@ -33,34 +68,114 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
       return;
     }
 
+    const selectedCompany =
+      CompanyService.getCompanyById(selectedCompanyId) || CompanyService.getCompanies()[0];
+    const companyDepts = CompanyService.getDepartments(selectedCompany.id);
+    const matchingDept =
+      companyDepts.find((d) => d.name.toLowerCase() === basePersona.department.toLowerCase())?.name ||
+      companyDepts[0]?.name ||
+      basePersona.department;
+
+    const scopedPersona = {
+      ...basePersona,
+      companyId: selectedCompany.id,
+      department: matchingDept,
+    };
+
     setIsLoading(true);
     setTimeout(() => {
-      MockDocumentService.setCurrentUser(persona);
-      MockAuthService.loginDemo(persona);
-      toast.success(`Masuk ke portal simulasi sebagai ${persona.name} (${persona.roleTitle}).`, {
-        title: 'Mode Demo Aktif',
-        badge: 'Demo Sandbox',
-      });
+      MockDocumentService.setCurrentUser(scopedPersona);
+      MockAuthService.loginDemo(scopedPersona);
+      toast.success(
+        `Masuk sebagai ${scopedPersona.name} (${scopedPersona.roleTitle}) pada scope terisolasi ${selectedCompany.name}.`,
+        {
+          title: 'Mode Demo Aktif',
+          badge: selectedCompany.code,
+        }
+      );
       router.push('/demo/dashboard');
-    }, 500);
+    }, 450);
   };
 
   return (
     <div className="w-full max-w-md mx-auto p-6 sm:p-8 flex flex-col justify-between gap-6">
-      <div className="space-y-6">
-        {/* Brand Header */}
+      <div className="space-y-5">
         <div className="space-y-2">
           <BrandLogo size={36} textSize="base" subtitle="" />
           <h2 className="text-2xl font-black text-[#0F172A] tracking-tight">
             Portal Operasional Demo
           </h2>
           <p className="text-xs text-[#64748B]">
-            Pilih salah satu peran demo enterprise di bawah ini untuk mengakses simulasi
+            Pilih perusahaan (tenant terisolasi) dan peran simulasi di bawah ini
           </p>
         </div>
 
-        {/* Persona Selector Form */}
         <form onSubmit={handleLogin} className="space-y-4">
+          {/* Company Selection + Inline Quick Create */}
+          <div className="p-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-[#334155] inline-flex items-center gap-1.5">
+                <BuildingIcon className="w-3.5 h-3.5 text-[#4F46E5]" />
+                <span>Perusahaan (Scope Data)</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAddCompany((prev) => !prev)}
+                className="text-[11px] font-bold text-[#4F46E5] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <PlusIcon className="w-3 h-3" />
+                <span>{showAddCompany ? 'Tutup Form' : 'Tambah Company'}</span>
+              </button>
+            </div>
+
+            <Select<string>
+              value={selectedCompanyId}
+              onChange={(val) => setSelectedCompanyId(val)}
+              options={companies.map((c) => ({
+                value: c.id,
+                label: c.name,
+                description: `NPWP: ${c.taxId}`,
+                badge: c.code,
+              }))}
+              aria-label="Pilih Perusahaan Simulasi"
+            />
+
+            {showAddCompany && (
+              <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+                <input
+                  type="text"
+                  value={newCompanyName}
+                  onChange={(e) => setNewCompanyName(e.target.value)}
+                  placeholder="Nama PT (cth: PT Karya Energi Mandiri)"
+                  className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A]"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newCompanyCode}
+                    onChange={(e) => setNewCompanyCode(e.target.value.toUpperCase())}
+                    placeholder="Kode (cth: KEM-BDG)"
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] uppercase"
+                  />
+                  <input
+                    type="text"
+                    value={newCompanyTaxId}
+                    onChange={(e) => setNewCompanyTaxId(e.target.value)}
+                    placeholder="NPWP Perusahaan"
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCreateQuickCompany}
+                  className="w-full py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Simpan Company Baru
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-2">
             <label className="text-xs font-bold text-[#475569]">Pilih Peran Demo:</label>
             <div className="space-y-2">
@@ -109,10 +224,9 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
         </form>
       </div>
 
-      {/* Switch to Demo Register */}
       <div className="pt-6 border-t border-[#E2E8F0] text-center space-y-2">
         <p className="text-xs text-[#64748B]">
-          Ingin mencoba mendaftarkan peran baru?{' '}
+          Ingin mendaftarkan peran & company simulasi baru?{' '}
           <button
             type="button"
             onClick={onSwitchToRegister}
@@ -131,4 +245,3 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
     </div>
   );
 };
-

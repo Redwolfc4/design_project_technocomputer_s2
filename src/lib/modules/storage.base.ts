@@ -1,4 +1,6 @@
 export const STORAGE_KEYS = {
+  COMPANIES: 'dokumenai:companies:v1',
+  DEPARTMENTS: 'dokumenai:departments:v1',
   DOCUMENTS: 'dokumenai:documents:v1',
   BATCHES: 'dokumenai:batches:v1',
   VERIFICATIONS: 'dokumenai:verifications:v1',
@@ -11,6 +13,26 @@ export const STORAGE_KEYS = {
 
 export function isClientEnvironment(): boolean {
   return typeof window !== 'undefined';
+}
+
+export function resolveSessionCompanyId(defaultCompanyId = 'comp-01'): string {
+  if (!isClientEnvironment()) return defaultCompanyId;
+  try {
+    const authRaw = sessionStorage.getItem('dokumenai_auth_session');
+    if (authRaw) {
+      const parsed = JSON.parse(authRaw) as { companyId?: string };
+      if (parsed.companyId && parsed.companyId !== 'all') {
+        return parsed.companyId;
+      }
+    }
+    const scopeComp = sessionStorage.getItem('dokumenai_scope_company');
+    if (scopeComp && scopeComp !== 'all') {
+      return scopeComp;
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return defaultCompanyId;
 }
 
 export function safeLocalStorageGet<T>(key: string, fallback: T): T {

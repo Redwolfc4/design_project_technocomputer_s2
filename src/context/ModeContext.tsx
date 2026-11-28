@@ -1,8 +1,13 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { MockAuthService, AuthUser } from '@/lib/services/mockAuth';
+import { CompanyService } from '@/lib/modules/companies/company.service';
+
+const emptySubscribe = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
 
 export type AppEnvironmentMode = 'demo' | 'production';
 
@@ -15,6 +20,7 @@ interface ModeContextType {
   setMode: (mode: AppEnvironmentMode) => void;
   switchToDemo: () => void;
   switchToProduction: () => void;
+  refreshUser: () => void;
   logout: () => void;
 }
 
@@ -27,8 +33,7 @@ export const ModeProvider: React.FC<{ children: React.ReactNode; defaultMode?: A
   const pathname = usePathname();
   const router = useRouter();
 
-  // Mode is resolved primarily from defaultMode prop, pathname (/demo/* vs /dashboard/*), or session
-  const [mode, setModeState] = useState<AppEnvironmentMode>(() => {
+  const [modeState, setModeState] = useState<AppEnvironmentMode>(() => {
     if (defaultMode) return defaultMode;
     if (pathname?.startsWith('/demo')) return 'demo';
     if (pathname?.startsWith('/dashboard')) return 'production';
@@ -38,30 +43,52 @@ export const ModeProvider: React.FC<{ children: React.ReactNode; defaultMode?: A
       const savedUser = MockAuthService.getCurrentUser();
       if (savedUser && !savedUser.isDemo) return 'production';
     }
-    return 'production'; // Live is the main enterprise dashboard path
+    return 'production';
   });
 
-  const [user, setUser] = useState<AuthUser | null>(() => {
+  const mode: AppEnvironmentMode = defaultMode
+    ? defaultMode
+    : pathname?.startsWith('/demo')
+    ? 'demo'
+    : pathname?.startsWith('/dashboard')
+    ? 'production'
+    : modeState;
+
+  const isHydrated = useSyncExternalStore(emptySubscribe, getClientHydrated, getServerHydrated);
+  const [clientUser, setUser] = useState<AuthUser | null>(() => {
     if (typeof window !== 'undefined') {
       return MockAuthService.getCurrentUser();
     }
     return null;
   });
 
-  // Keep mode in sync with URL
-  useEffect(() => {
-    if (pathname.startsWith('/demo')) {
-      setModeState('demo');
-    } else if (pathname.startsWith('/dashboard')) {
-      setModeState('production');
+  const user = isHydrated ? clientUser : null;
+
+  const refreshUser = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      setUser(MockAuthService.getCurrentUser());
     }
-  }, [pathname]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onAuthUpdated = () => refreshUser();
+    window.addEventListener('dokumenai:auth-updated', onAuthUpdated);
+    return () => window.removeEventListener('dokumenai:auth-updated', onAuthUpdated);
+  }, [refreshUser]);
 
   const isDemo = mode === 'demo';
   const isProduction = mode === 'production';
+
+  const resolvedCompanyName =
+    user?.companyName ||
+    (isHydrated ? CompanyService.getCompanyById(user?.companyId || '')?.name : undefined) ||
+    CompanyService.getCompanies()[0]?.name ||
+    'PT Nusantara Teknologi Cipta Tbk (HQ Jakarta)';
+
   const tenantName = isProduction
-    ? 'PT Nusantara Teknologi Cipta Tbk (HQ Jakarta)'
-    : 'Nusantara Enterprise Sandbox Environment';
+    ? resolvedCompanyName
+    : `${resolvedCompanyName} (Sandbox)`;
 
   const setMode = (newMode: AppEnvironmentMode) => {
     setModeState(newMode);
@@ -96,6 +123,7 @@ export const ModeProvider: React.FC<{ children: React.ReactNode; defaultMode?: A
         setMode,
         switchToDemo,
         switchToProduction,
+        refreshUser,
         logout,
       }}
     >
@@ -111,4 +139,3 @@ export const useAppMode = (): ModeContextType => {
   }
   return context;
 };
-

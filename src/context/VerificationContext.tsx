@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { DocumentRecord, ExtractedField } from '@/types';
 import { MockDocumentService } from '@/lib/mocks/storage';
 import { useToast } from '@/context/ToastContext';
+import { useAppScope } from '@/context/ScopeContext';
 
 export interface DocumentDraft {
   fields: ExtractedField[];
@@ -44,6 +45,7 @@ export function VerificationProvider({
   initialDocId?: string | null;
 }) {
   const toast = useToast();
+  const { activeCompanyId } = useAppScope();
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DocumentDraft>>({});
@@ -56,10 +58,10 @@ export function VerificationProvider({
   // Debounce timers stored per documentId
   const debounceTimers = useRef<Record<string, NodeJS.Timeout>>({});
 
-  // Load initial documents from MockDocumentService (localStorage persistence)
+  // Load initial documents strictly scoped to activeCompanyId
   useEffect(() => {
     const timer = setTimeout(() => {
-      const loadedDocs = MockDocumentService.getDocuments();
+      const loadedDocs = MockDocumentService.getDocuments(activeCompanyId);
       setDocuments(loadedDocs);
 
       // Initialize drafts dictionary per documentId
@@ -75,11 +77,17 @@ export function VerificationProvider({
       });
       setDrafts(initialDrafts);
 
-      // Determine initial active document
+      // Determine initial active document (cross-company ?docId= is blocked)
       let targetDocId: string | null = null;
       if (initialDocId) {
         const found = loadedDocs.find((d) => d.id === initialDocId);
-        if (found) targetDocId = found.id;
+        if (found) {
+          targetDocId = found.id;
+        } else {
+          toast.error('Dokumen yang diminta tidak ditemukan pada scope perusahaan Anda.', {
+            title: 'Akses Dokumen Dibatasi',
+          });
+        }
       }
 
       if (!targetDocId) {
@@ -87,8 +95,8 @@ export function VerificationProvider({
         if (firstPending) targetDocId = firstPending.id;
       }
 
+      setActiveDocId(targetDocId);
       if (targetDocId) {
-        setActiveDocId(targetDocId);
         const targetDoc = loadedDocs.find((d) => d.id === targetDocId);
         const isFinal = targetDoc?.status === 'approved' || targetDoc?.status === 'rejected';
         if (targetDoc && !isFinal && targetDoc.fields.length > 0) {
@@ -96,11 +104,13 @@ export function VerificationProvider({
         } else {
           setSelectedFieldId(null);
         }
+      } else {
+        setSelectedFieldId(null);
       }
     }, 0);
 
     return () => clearTimeout(timer);
-  }, [initialDocId]);
+  }, [initialDocId, activeCompanyId, toast]);
 
   // Derived active document
   const activeDoc = useMemo(() => {
@@ -160,8 +170,8 @@ export function VerificationProvider({
         notes: updatedNotes,
       };
 
-      // Persist to localStorage
-      MockDocumentService.saveDocument(updatedDoc);
+      // Persist strictly within activeCompanyId
+      MockDocumentService.saveDocument(updatedDoc, activeCompanyId);
 
       return prevDocs.map((d) => (d.id === documentId ? updatedDoc : d));
     });
@@ -179,7 +189,7 @@ export function VerificationProvider({
         },
       };
     });
-  }, []);
+  }, [activeCompanyId]);
 
   // Debounced auto-save schedule (400ms)
   const triggerDebouncedAutoSave = useCallback((documentId: string, updatedDraft: DocumentDraft) => {
@@ -406,7 +416,8 @@ export function VerificationProvider({
       documentId,
       'approved',
       currentUser.name,
-      noteToRecord
+      noteToRecord,
+      activeCompanyId
     );
 
     if (updated) {
@@ -422,7 +433,7 @@ export function VerificationProvider({
 
     toast.error('Gagal memperbarui status dokumen.', { title: 'Proses Gagal' });
     return { success: false, message: 'Gagal memperbarui status dokumen.' };
-  }, [documents, drafts, commitSave, toast]);
+  }, [documents, drafts, commitSave, toast, activeCompanyId]);
 
   // Reject document
   const rejectDocument = useCallback((documentId: string, reason?: string) => {
@@ -457,7 +468,8 @@ export function VerificationProvider({
       documentId,
       'rejected',
       currentUser.name,
-      finalReason
+      finalReason,
+      activeCompanyId
     );
 
     if (updated) {
@@ -472,7 +484,7 @@ export function VerificationProvider({
 
     toast.error('Gagal menolak dokumen.', { title: 'Proses Gagal' });
     return { success: false, message: 'Gagal menolak dokumen.' };
-  }, [documents, drafts, commitSave, toast]);
+  }, [documents, drafts, commitSave, toast, activeCompanyId]);
 
   const contextValue = useMemo(
     () => ({

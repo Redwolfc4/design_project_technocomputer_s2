@@ -4,8 +4,11 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BrandLogo } from '@/components/shared/BrandLogo';
-import { EyeIcon, ArrowRightIcon } from '@/components/ui/icons';
+import { EyeIcon, ArrowRightIcon, BuildingIcon, PlusIcon } from '@/components/ui/icons';
+import { Select } from '@/components/ui/Select';
 import { MockAuthService } from '@/lib/services/mockAuth';
+import { CompanyService } from '@/lib/modules/companies/company.service';
+import { CompanyScope } from '@/types';
 import { useToast } from '@/context/ToastContext';
 
 interface RegisterFormProps {
@@ -16,6 +19,15 @@ interface RegisterFormProps {
 export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isDemo = false }) => {
   const router = useRouter();
   const toast = useToast();
+  const [companies] = useState<CompanyScope[]>(() => CompanyService.getCompanies());
+  const [companyMode, setCompanyMode] = useState<'existing' | 'new'>('existing');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(() => CompanyService.getCompanies()[0]?.id || 'comp-01');
+
+  const [newCompanyName, setNewCompanyName] = useState('');
+  const [newCompanyCode, setNewCompanyCode] = useState('');
+  const [newCompanyTaxId, setNewCompanyTaxId] = useState('');
+  const [newCompanyAddress, setNewCompanyAddress] = useState('');
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +37,6 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Password strength calculation
   const passwordStrength = useMemo(() => {
     if (!password) return { score: 0, label: '', color: 'bg-slate-200' };
     let score = 0;
@@ -69,6 +80,27 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
       return;
     }
 
+    if (companyMode === 'new') {
+      if (!newCompanyName.trim() || newCompanyName.trim().length < 3) {
+        const msg = 'Nama perusahaan baru minimal 3 karakter.';
+        setErrorMsg(msg);
+        toast.error(msg, { title: 'Data Perusahaan Tidak Valid', badge: badgeLabel });
+        return;
+      }
+      if (!newCompanyCode.trim() || newCompanyCode.trim().length < 2) {
+        const msg = 'Kode perusahaan wajib diisi (contoh: MJA-JKT).';
+        setErrorMsg(msg);
+        toast.error(msg, { title: 'Data Perusahaan Tidak Valid', badge: badgeLabel });
+        return;
+      }
+      if (!newCompanyTaxId.trim() || newCompanyTaxId.trim().length < 10) {
+        const msg = 'NPWP perusahaan wajib diisi lengkap (minimal 10 karakter).';
+        setErrorMsg(msg);
+        toast.error(msg, { title: 'Data Perusahaan Tidak Valid', badge: badgeLabel });
+        return;
+      }
+    }
+
     if (!password || password.length < 6) {
       const msg = 'Kata sandi harus terdiri dari minimal 6 karakter.';
       setErrorMsg(msg);
@@ -93,38 +125,132 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
     setIsLoading(true);
 
     setTimeout(() => {
-      MockAuthService.registerAccount(trimmedName, trimmedEmail);
-      toast.success(`Akun enterprise untuk ${trimmedName} berhasil dibuat dan langsung aktif.`, {
-        title: 'Registrasi Berhasil',
-        badge: badgeLabel,
+      const res = MockAuthService.registerAccount(trimmedName, trimmedEmail, {
+        companyId: companyMode === 'existing' ? selectedCompanyId : undefined,
+        newCompany:
+          companyMode === 'new'
+            ? {
+                name: newCompanyName.trim(),
+                code: newCompanyCode.trim(),
+                taxId: newCompanyTaxId.trim(),
+                address: newCompanyAddress.trim(),
+              }
+            : undefined,
       });
+
+      if (!res.success || !res.user) {
+        setIsLoading(false);
+        const err = res.error || 'Gagal membuat akun perusahaan.';
+        setErrorMsg(err);
+        toast.error(err, { title: 'Registrasi Gagal', badge: badgeLabel });
+        return;
+      }
+
+      toast.success(
+        `Akun ${trimmedName} aktif pada workspace terisolasi ${res.user.companyName}.`,
+        {
+          title: 'Registrasi Berhasil',
+          badge: badgeLabel,
+        }
+      );
       router.push('/dashboard');
-    }, 600);
+    }, 500);
   };
 
   return (
     <div className="w-full max-w-md mx-auto p-6 sm:p-8 flex flex-col justify-between gap-6">
-      <div className="space-y-6">
-        {/* Brand Header */}
+      <div className="space-y-5">
         <div className="space-y-2">
           <BrandLogo size={36} textSize="base" subtitle="" />
           <h2 className="text-2xl font-black text-[#0F172A] tracking-tight">
             Create Your Account
           </h2>
           <p className="text-xs text-[#64748B]">
-            Start managing your enterprise documents intelligently with automated AI
+            Gabung ke perusahaan terdaftar atau buat tenant company terisolasi baru
           </p>
         </div>
 
-        {/* Error Notification */}
         {errorMsg && (
           <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
             {errorMsg}
           </div>
         )}
 
-        {/* Register Form */}
         <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
+          {/* Company Mode Selector */}
+          <div className="p-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-[#334155] inline-flex items-center gap-1.5">
+                <BuildingIcon className="w-3.5 h-3.5 text-[#4F46E5]" />
+                <span>Penugasan Perusahaan (Company Scope)</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setCompanyMode((prev) => (prev === 'existing' ? 'new' : 'existing'))}
+                className="text-[11px] font-bold text-[#4F46E5] hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                {companyMode === 'existing' ? (
+                  <>
+                    <PlusIcon className="w-3 h-3" />
+                    <span>Buat Company Baru</span>
+                  </>
+                ) : (
+                  <span>Pilih Company Ada</span>
+                )}
+              </button>
+            </div>
+
+            {companyMode === 'existing' ? (
+              <Select<string>
+                value={selectedCompanyId}
+                onChange={(val) => setSelectedCompanyId(val)}
+                options={companies.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                  description: `NPWP: ${c.taxId}`,
+                  badge: c.code,
+                }))}
+                aria-label="Pilih Perusahaan Terdaftar"
+              />
+            ) : (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={newCompanyName}
+                  onChange={(e) => setNewCompanyName(e.target.value)}
+                  placeholder="Nama Perusahaan Baru (cth: PT Maju Sentosa Abadi)"
+                  className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] placeholder-[#94A3B8]"
+                  required
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newCompanyCode}
+                    onChange={(e) => setNewCompanyCode(e.target.value.toUpperCase())}
+                    placeholder="Kode (cth: MSA-JKT)"
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] placeholder-[#94A3B8] uppercase"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={newCompanyTaxId}
+                    onChange={(e) => setNewCompanyTaxId(e.target.value)}
+                    placeholder="NPWP (01.xxx.xxx.x-xxx.000)"
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] placeholder-[#94A3B8]"
+                    required
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={newCompanyAddress}
+                  onChange={(e) => setNewCompanyAddress(e.target.value)}
+                  placeholder="Alamat Kantor Pusat (opsional)"
+                  className="w-full text-xs font-medium px-3 py-2 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] placeholder-[#94A3B8]"
+                />
+              </div>
+            )}
+          </div>
+
           <div className="space-y-1">
             <label className="text-xs font-bold text-[#475569]">Full Name</label>
             <input
@@ -169,7 +295,6 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
               </button>
             </div>
 
-            {/* Password Strength Indicator */}
             {password && (
               <div className="pt-1 space-y-1">
                 <div className="flex items-center justify-between text-[10px] text-[#64748B]">
@@ -232,7 +357,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
               </span>
             ) : (
               <>
-                <span>Create Enterprise Account</span>
+                <span>Create Isolated Company Account</span>
                 <ArrowRightIcon className="w-4 h-4" />
               </>
             )}
@@ -240,7 +365,6 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
         </form>
       </div>
 
-      {/* Switch to Login Link */}
       <div className="pt-6 border-t border-[#E2E8F0] text-center space-y-2">
         <p className="text-xs text-[#64748B]">
           Already have an account?{' '}
@@ -262,4 +386,3 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({ onSwitchToLogin, isD
     </div>
   );
 };
-

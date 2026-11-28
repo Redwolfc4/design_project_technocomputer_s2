@@ -1,29 +1,58 @@
 import { DocumentRecord, DocumentStatus } from '@/types';
 import { INITIAL_MOCK_DOCUMENTS } from '@/lib/mocks/documents';
-import { STORAGE_KEYS, isClientEnvironment, safeLocalStorageGet, safeLocalStorageSet } from '../storage.base';
+import {
+  STORAGE_KEYS,
+  isClientEnvironment,
+  resolveSessionCompanyId,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+} from '../storage.base';
 import { AuditService } from '../audit/audit.service';
 
 export class DocumentService {
-  static getDocuments(): DocumentRecord[] {
+  private static getAllRawDocuments(): DocumentRecord[] {
     if (!isClientEnvironment()) return INITIAL_MOCK_DOCUMENTS;
     const stored = localStorage.getItem(STORAGE_KEYS.DOCUMENTS);
     if (stored === null) {
       safeLocalStorageSet(STORAGE_KEYS.DOCUMENTS, INITIAL_MOCK_DOCUMENTS);
       return INITIAL_MOCK_DOCUMENTS;
     }
-    return safeLocalStorageGet<DocumentRecord[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_MOCK_DOCUMENTS);
+    const parsed = safeLocalStorageGet<DocumentRecord[]>(STORAGE_KEYS.DOCUMENTS, INITIAL_MOCK_DOCUMENTS);
+    // Normalize legacy untagged documents strictly to comp-01 so they cannot leak into other tenants
+    return parsed.map((d) => (d.companyId ? d : { ...d, companyId: 'comp-01' }));
   }
 
-  static getDocumentById(id: string): DocumentRecord | undefined {
-    return this.getDocuments().find((d) => d.id === id);
+  static getDocuments(companyId?: string): DocumentRecord[] {
+    const allDocs = this.getAllRawDocuments();
+    const targetCompanyId =
+      companyId && companyId !== 'all'
+        ? companyId
+        : isClientEnvironment()
+        ? resolveSessionCompanyId()
+        : undefined;
+
+    if (!targetCompanyId) return allDocs;
+    return allDocs.filter((d) => d.companyId === targetCompanyId);
+  }
+
+  static getDocumentById(id: string, companyId?: string): DocumentRecord | undefined {
+    return this.getDocuments(companyId).find((d) => d.id === id);
   }
 
   static createDocument(
     doc: DocumentRecord,
     actorName = 'Petugas Unggah Dokumen'
   ): { success: boolean; document: DocumentRecord } {
-    const docs = this.getDocuments();
-    docs.unshift(doc);
+    const resolvedCompanyId =
+      doc.companyId && doc.companyId !== 'all' ? doc.companyId : resolveSessionCompanyId();
+
+    const scopedDoc: DocumentRecord = {
+      ...doc,
+      companyId: resolvedCompanyId,
+    };
+
+    const docs = this.getAllRawDocuments();
+    docs.unshift(scopedDoc);
     safeLocalStorageSet(STORAGE_KEYS.DOCUMENTS, docs);
 
     AuditService.recordEvent({
@@ -31,14 +60,16 @@ export class DocumentService {
       actorRole: 'document_reviewer',
       action: 'UPLOAD_DOCUMENT',
       resourceType: 'document',
-      resourceId: doc.id,
-      resourceName: doc.fileName || doc.title,
-      details: `Mengunggah dokumen ${doc.fileNumber} (${doc.vendorName})`,
+      resourceId: scopedDoc.id,
+      resourceName: scopedDoc.fileName || scopedDoc.title,
+      details: `Mengunggah dokumen ${scopedDoc.fileNumber} (${scopedDoc.vendorName})`,
       status: 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: scopedDoc.companyId,
+      department: scopedDoc.department,
     });
 
-    return { success: true, document: doc };
+    return { success: true, document: scopedDoc };
   }
 
   static updateMetadata(
@@ -52,16 +83,25 @@ export class DocumentService {
       taxAmount?: number;
       notes?: string;
     },
-    actorName = 'Staff Administrasi'
+    actorName = 'Staff Administrasi',
+    companyId?: string
   ): { success: boolean; document?: DocumentRecord; error?: string } {
-    const docs = this.getDocuments();
+    const scopedCompanyId =
+      companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const docs = this.getAllRawDocuments();
     const index = docs.findIndex((d) => d.id === id);
     if (index === -1) {
       return { success: false, error: 'Dokumen tidak ditemukan.' };
     }
 
     const current = docs[index];
-    // Aturan bisnis: Dokumen yang sudah approved atau rejected tidak boleh diubah nilai intinya
+    if (current.companyId !== scopedCompanyId) {
+      return {
+        success: false,
+        error: 'Akses ditolak: Dokumen berada di luar scope perusahaan Anda.',
+      };
+    }
+
     if (current.status === 'approved' || current.status === 'rejected') {
       return {
         success: false,
@@ -73,6 +113,7 @@ export class DocumentService {
     const updated: DocumentRecord = {
       ...current,
       ...metadata,
+      companyId: current.companyId,
       notes: metadata.notes
         ? [
             ...current.notes,
@@ -94,7 +135,7 @@ export class DocumentService {
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'document_reviewer',
-      action: 'UPDATE_DOCUMENT' as any,
+      action: 'UPDATE_DOCUMENT',
       resourceType: 'document',
       resourceId: updated.id,
       resourceName: updated.fileName,
@@ -103,6 +144,8 @@ export class DocumentService {
       newValue: `Vendor: ${updated.vendorName}, Total: ${updated.totalAmount}`,
       status: 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: updated.companyId,
+      department: updated.department,
     });
 
     return { success: true, document: updated };
@@ -110,15 +153,23 @@ export class DocumentService {
 
   static deleteDocument(
     id: string,
-    actorName = 'Admin Sistem'
+    actorName = 'Admin Sistem',
+    companyId?: string
   ): { success: boolean; error?: string } {
-    const docs = this.getDocuments();
+    const scopedCompanyId =
+      companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const docs = this.getAllRawDocuments();
     const target = docs.find((d) => d.id === id);
     if (!target) {
       return { success: false, error: 'Dokumen tidak ditemukan.' };
     }
+    if (target.companyId !== scopedCompanyId) {
+      return {
+        success: false,
+        error: 'Akses ditolak: Anda tidak berwenang menghapus dokumen perusahaan lain.',
+      };
+    }
 
-    // Aturan bisnis forensik: Dokumen approved tidak boleh dihapus sembarangan
     if (target.status === 'approved') {
       return {
         success: false,
@@ -132,13 +183,15 @@ export class DocumentService {
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'super_admin',
-      action: 'DELETE_DOCUMENT' as any,
+      action: 'DELETE_DOCUMENT',
       resourceType: 'document',
       resourceId: target.id,
       resourceName: target.fileName,
       details: `Menghapus dokumen antrean/draf: ${target.fileNumber} (${target.fileName})`,
       status: 'warning',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: target.companyId,
+      department: target.department,
     });
 
     return { success: true };
@@ -148,15 +201,25 @@ export class DocumentService {
     id: string,
     status: DocumentStatus,
     actorName: string,
-    note?: string
+    note?: string,
+    companyId?: string
   ): { success: boolean; document?: DocumentRecord; error?: string } {
-    const docs = this.getDocuments();
+    const scopedCompanyId =
+      companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const docs = this.getAllRawDocuments();
     const index = docs.findIndex((d) => d.id === id);
     if (index === -1) {
       return { success: false, error: 'Dokumen tidak ditemukan.' };
     }
 
     const doc = docs[index];
+    if (doc.companyId !== scopedCompanyId) {
+      return {
+        success: false,
+        error: 'Akses ditolak: Dokumen berada di luar scope perusahaan aktif.',
+      };
+    }
+
     if (doc.status === 'approved' || doc.status === 'rejected') {
       return {
         success: false,
@@ -194,7 +257,7 @@ export class DocumentService {
     AuditService.recordEvent({
       actor: actorName,
       actorRole: 'finance_supervisor',
-      action: `DOCUMENT_${status.toUpperCase()}` as any,
+      action: `DOCUMENT_${status.toUpperCase()}`,
       resourceType: 'document',
       resourceId: doc.id,
       resourceName: doc.fileName,
@@ -203,9 +266,10 @@ export class DocumentService {
       newValue: `Status: ${status}`,
       status: status === 'rejected' ? 'warning' : 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
+      companyId: doc.companyId,
+      department: doc.department,
     });
 
     return { success: true, document: doc };
   }
 }
-
