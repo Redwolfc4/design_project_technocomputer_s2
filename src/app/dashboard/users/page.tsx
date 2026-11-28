@@ -15,6 +15,8 @@ import { DocumentService } from '@/lib/modules/documents/document.service';
 import { RBACActionMenu } from '@/components/shared/RBACActionMenu';
 import {
   DataTableRow,
+  DataTableActionMenu,
+  RowAction,
   useDataTableInteractions,
   DataTableToolbar,
   DataTablePagination,
@@ -36,6 +38,7 @@ import {
   UsersIcon,
   PencilIcon,
   TrashIcon,
+  EyeIcon,
 } from '@/components/ui/icons';
 
 type ActiveUsersTab = 'members' | 'companies';
@@ -139,6 +142,18 @@ function UsersManagementInner() {
     scheduleCloseMenu,
     openContextMenu,
   } = useDataTableInteractions<RBACMember>();
+
+  const [viewCompany, setViewCompany] = useState<CompanyScope | null>(null);
+  const {
+    activeMenu: companyMenu,
+    closeMenu: closeCompanyMenu,
+    openDropdownMenu: openCompanyDropdownMenu,
+    handleButtonMouseEnter: handleCompanyButtonMouseEnter,
+    handleButtonMouseLeave: handleCompanyButtonMouseLeave,
+    cancelScheduledClose: cancelCompanyScheduledClose,
+    scheduleCloseMenu: scheduleCompanyCloseMenu,
+    openContextMenu: openCompanyContextMenu,
+  } = useDataTableInteractions<CompanyScope>();
 
   // Member Form state (with companyId & role attached directly to user)
   const [formData, setFormData] = useState({
@@ -1197,7 +1212,7 @@ function UsersManagementInner() {
                       <th className="py-3 px-5">Kode Tenant</th>
                       <th className="py-3 px-5">NPWP</th>
                       <th className="py-3 px-5">Anggota &amp; Dokumen</th>
-                      <th className="py-3 px-5 text-right">Aksi CRUD</th>
+                      <th className="py-3 px-5 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] text-xs text-[#334155]">
@@ -1211,10 +1226,14 @@ function UsersManagementInner() {
                       filteredCompanies.map((comp) => {
                         const memberTotal = companyMetrics.memberCounts.get(comp.id) || 0;
                         const docTotal = companyMetrics.docCounts.get(comp.id) || 0;
-                        const isActiveFilter = activeCompanyId === comp.id;
 
                         return (
-                          <tr key={comp.id} className="hover:bg-[#FAFAFF] transition-colors">
+                          <DataTableRow
+                            key={comp.id}
+                            row={comp}
+                            onRowDoubleClick={(c) => setViewCompany(c)}
+                            onRowContextMenu={(c, e) => openCompanyContextMenu(c, e, 'Aksi Perusahaan')}
+                          >
                             <td className="py-3.5 px-5">
                               <div className="font-bold text-[#0F172A]">{comp.name}</div>
                               <div className="text-[11px] text-[#64748B]">
@@ -1240,44 +1259,18 @@ function UsersManagementInner() {
                               </div>
                             </td>
                             <td className="py-3.5 px-5 text-right">
-                              <div className="inline-flex items-center justify-end gap-2">
-                                {canChangeCompany && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveCompanyId(comp.id);
-                                      setActiveTab('members');
-                                    }}
-                                    className={`px-2.5 py-1 rounded-md border text-[11px] font-bold transition-colors cursor-pointer ${
-                                      isActiveFilter
-                                        ? 'bg-[#EEF2FF] border-[#4F46E5] text-[#4F46E5]'
-                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    Lihat User
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => openEditCompanyModal(comp)}
-                                  title="Edit Perusahaan"
-                                  className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-[#4F46E5] hover:bg-[#EEF2FF] cursor-pointer"
-                                >
-                                  <PencilIcon className="w-3.5 h-3.5" />
-                                </button>
-                                {canCreateOrDeleteCompany && companyList.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteCompanyTarget(comp)}
-                                    title="Hapus Perusahaan"
-                                    className="p-1.5 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                  >
-                                    <TrashIcon className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => openCompanyDropdownMenu(comp, e, 'Aksi Perusahaan')}
+                                onMouseEnter={(e) => handleCompanyButtonMouseEnter(comp, e, 'Aksi Perusahaan')}
+                                onMouseLeave={handleCompanyButtonMouseLeave}
+                                title="Menu Aksi Perusahaan"
+                                className="p-1.5 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#EEF2FF] text-slate-600 hover:text-[#4F46E5] transition-colors cursor-pointer"
+                              >
+                                <MoreHorizontalIcon className="w-3.5 h-3.5" />
+                              </button>
                             </td>
-                          </tr>
+                          </DataTableRow>
                         );
                       })
                     )}
@@ -1922,6 +1915,136 @@ function UsersManagementInner() {
           onToggleStatus={(u) => handleToggleStatus(u)}
           onDelete={(u) => setDeleteUser(u)}
         />
+      )}
+
+      {companyMenu && (
+        <DataTableActionMenu<CompanyScope>
+          isOpen={Boolean(companyMenu)}
+          position={companyMenu.position}
+          row={companyMenu.row}
+          title={companyMenu.title || 'Aksi Perusahaan'}
+          subtitle={(c) => `${c.code} • ${c.taxId}`}
+          actions={[
+            {
+              id: 'view_company',
+              label: 'Lihat Detail',
+              icon: <EyeIcon className="w-4 h-4 text-[#4F46E5]" />,
+              onSelect: (c) => setViewCompany(c),
+            },
+            {
+              id: 'view_company_users',
+              label: 'Lihat User',
+              icon: <UsersIcon className="w-4 h-4 text-slate-600" />,
+              hidden: () => !canChangeCompany,
+              onSelect: (c) => {
+                setActiveCompanyId(c.id);
+                setActiveTab('members');
+              },
+            },
+            {
+              id: 'edit_company',
+              label: 'Edit Perusahaan',
+              icon: <PencilIcon className="w-4 h-4 text-amber-600" />,
+              onSelect: (c) => openEditCompanyModal(c),
+            },
+            {
+              id: 'delete_company',
+              label: 'Hapus Perusahaan',
+              icon: <TrashIcon className="w-4 h-4 text-rose-600" />,
+              destructive: true,
+              hidden: () => !(canCreateOrDeleteCompany && companyList.length > 1),
+              onSelect: (c) => setDeleteCompanyTarget(c),
+            },
+          ] as RowAction<CompanyScope>[]}
+          onClose={closeCompanyMenu}
+          onMouseEnter={cancelCompanyScheduledClose}
+          onMouseLeave={() => scheduleCompanyCloseMenu(250)}
+        />
+      )}
+
+      {viewCompany && (
+        <Modal
+          isOpen={Boolean(viewCompany)}
+          onClose={() => setViewCompany(null)}
+          title={
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 flex items-center justify-center shrink-0">
+                <BuildingIcon className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-[#0F172A]">{viewCompany.name}</h3>
+                <p className="text-xs text-[#64748B]">Kode Tenant: {viewCompany.code}</p>
+              </div>
+            </div>
+          }
+          maxWidth="md"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+              <div>
+                <span className="text-[11px] text-[#64748B] block">Kode Tenant</span>
+                <span className="font-bold text-[#4F46E5]">{viewCompany.code}</span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#64748B] block">NPWP Perusahaan</span>
+                <span className="font-mono font-semibold text-[#0F172A]">{viewCompany.taxId}</span>
+              </div>
+              <div className="col-span-2">
+                <span className="text-[11px] text-[#64748B] block">Alamat</span>
+                <span className="font-medium text-[#334155]">
+                  {viewCompany.address || 'Alamat belum diatur'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-lg border border-slate-200 bg-white">
+                <span className="text-[11px] text-[#64748B] block">Anggota Terdaftar</span>
+                <span className="text-base font-extrabold text-[#0F172A]">
+                  {companyMetrics.memberCounts.get(viewCompany.id) || 0} User
+                </span>
+              </div>
+              <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/60">
+                <span className="text-[11px] text-emerald-700 block">Dokumen Tersimpan</span>
+                <span className="text-base font-extrabold text-emerald-800">
+                  {companyMetrics.docCounts.get(viewCompany.id) || 0} Dokumen
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setViewCompany(null)}>
+                Tutup
+              </Button>
+              {canChangeCompany && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setActiveCompanyId(viewCompany.id);
+                    setActiveTab('members');
+                    setViewCompany(null);
+                  }}
+                >
+                  Lihat User
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const target = viewCompany;
+                  setViewCompany(null);
+                  openEditCompanyModal(target);
+                }}
+              >
+                Edit Perusahaan
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );
