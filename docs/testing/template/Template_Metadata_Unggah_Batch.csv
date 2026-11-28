@@ -1,0 +1,7 @@
+﻿Nama Berkas (PDF/PNG),Profil / Jenis Dokumen,Value Type,Nomor Seri / Referensi,Nama Vendor Rekanan,Nominal DPP (IDR),Status Rencana (ready/draft)
+"Template_01_Faktur_Pajak_eFaktur.pdf","Faktur Pajak (e-Faktur DJP)","tax_invoice","[010.00X-26.XXXXXXXX]","[Nama Vendor Rekanan]",0,"draft"
+"Template_02_Invoice_Komersial_AP.pdf","Invoice Komersial AP","commercial_invoice","[INV-XXX-2026-XXXX]","[Nama Vendor Rekanan]",0,"draft"
+"Template_03_Purchase_Order_PO.pdf","Surat Pesanan (PO)","purchase_order","[PO-2026-XX-XXXX]","[Nama Vendor Rekanan]",0,"draft"
+"Template_04_Bukti_Potong_PPh23.pdf","Bukti Potong PPh 23/26","withholding_tax","[BP23-2026-XX-XXXX]","[Nama Vendor Rekanan]",0,"draft"
+"Template_05_Kontrak_Perjanjian.pdf","Perjanjian Kontrak","contract","[KTR-NTC-2026-XXX]","[Nama Vendor Rekanan]",0,"draft"
+"Template_06_Kuitansi_Nota_Transaksi.pdf","Kuitansi / Nota Transaksi","receipt","[KWT-XXX-2026-XXXX]","[Nama Vendor Rekanan]",0,"draft"

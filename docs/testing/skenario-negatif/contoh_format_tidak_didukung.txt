@@ -1,0 +1,2 @@
+Dokumen uji negatif untuk memverifikasi validasi format pada /dashboard/upload.
+Aplikasi hanya menerima file .pdf dan .png (maksimal 25 MB).

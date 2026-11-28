@@ -1,0 +1,7 @@
+﻿Nama Berkas (PDF/PNG),Profil / Jenis Dokumen,Value Type,Nomor Seri / Referensi,Nama Vendor Rekanan,Nominal DPP (IDR),PPN 11% / PPh,Total Dokumen (IDR),Status Uji Disarankan
+"01_eFaktur_PT_Telkom_Prima_Nusantara.pdf / .png","Faktur Pajak (e-Faktur DJP)","tax_invoice","010.004-26.77120401","PT Telkom Prima Nusantara",45000000,4950000,49950000,"ready (Siap Proses)"
+"02_Invoice_PT_Graha_Logistik_Indonesia.pdf / .png","Invoice Komersial AP","commercial_invoice","INV-GLI-2026-0418","PT Graha Logistik Indonesia",28500000,3135000,31635000,"draft (Draft)"
+"03_PO_PT_Mitra_Solusi_Digital_Nusantara.pdf / .png","Surat Pesanan (PO)","purchase_order","PO-2026-04-9105","PT Mitra Solusi Digital Nusantara",62000000,6820000,68820000,"ready (Siap Proses)"
+"04_Bupot_PPh23_PT_Energi_Surya_Bersama.pdf / .png","Bukti Potong PPh 23/26","withholding_tax","BP23-2026-04-0089","PT Energi Surya Bersama",18000000,360000,17640000,"draft (Draft)"
+"05_Kontrak_PT_Kharisma_Hardware_Solusindo.pdf / .png","Perjanjian Kontrak","contract","KTR-NTC-2026-019","PT Kharisma Hardware Solusindo",125000000,13750000,138750000,"ready (Siap Proses)"
+"06_Kuitansi_CV_Sinar_Mandiri_Stationery.pdf / .png","Kuitansi / Nota Transaksi","receipt","KWT-SMS-2026-0332","CV Sinar Mandiri Stationery",4200000,462000,4662000,"draft (Draft)"
