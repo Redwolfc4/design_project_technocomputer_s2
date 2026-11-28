@@ -730,7 +730,7 @@ export default function ExportIntegrationsPage() {
                         <button
                           type="button"
                           onClick={(e) => openDropdownMenu(item, e, 'Aksi Konektor ERP')}
-                          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-500 hover:text-[#4F46E5] bg-transparent border-0 transition-colors cursor-pointer focus:outline-none"
                           title="Menu Aksi Konektor"
                         >
                           <MoreHorizontalIcon className="w-4 h-4" />

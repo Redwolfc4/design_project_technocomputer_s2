@@ -101,6 +101,7 @@ export interface FilterConfig {
   placeholder?: string;
   options?: FilterOption[];
   selectedValue: string | string[] | DateRangeValue;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onChange: (value: any) => void;
   searchable?: boolean;
 }
@@ -132,6 +133,7 @@ export interface DataTableToolbarProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   searchPlaceholder?: string;
+  searchDebounceMs?: number;
   filters?: FilterConfig[];
   totalFiltered: number;
   totalUnfiltered?: number;

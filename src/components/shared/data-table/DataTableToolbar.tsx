@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useCallback } from 'react';
 import { PlusIcon } from '@/components/ui/icons';
 import { DataTableToolbarProps } from './types';
 import { DataTableSearch } from './DataTableSearch';
@@ -12,6 +12,7 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
   searchQuery,
   onSearchChange,
   searchPlaceholder = 'Cari...',
+  searchDebounceMs,
   filters = [],
   totalFiltered,
   totalUnfiltered,
@@ -24,8 +25,14 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
   compact = false,
   className = '',
 }) => {
+  const [resetNonce, setResetNonce] = useState(0);
   const showSearch = typeof searchQuery === 'string' && typeof onSearchChange === 'function';
   const hasFilters = filters.length > 0;
+
+  const handleResetFiltersWithSync = useCallback(() => {
+    setResetNonce((n) => n + 1);
+    onResetFilters?.();
+  }, [onResetFilters]);
 
   return (
     <div
@@ -33,12 +40,14 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
         compact ? 'p-3.5 sm:p-4 space-y-3' : 'p-5 space-y-4'
       } ${className}`}
     >
-      {/* 1. Search Bar */}
+      {/* 1. Debounced Search Bar */}
       {showSearch && (
         <DataTableSearch
           value={searchQuery}
           onChange={onSearchChange}
           placeholder={searchPlaceholder}
+          debounceMs={searchDebounceMs}
+          resetSignal={resetNonce}
         />
       )}
 
@@ -53,7 +62,7 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
             totalUnfiltered={totalUnfiltered}
             entityName={entityName}
             isFilterActive={isFilterActive}
-            onResetFilters={onResetFilters}
+            onResetFilters={onResetFilters ? handleResetFiltersWithSync : undefined}
           />
 
           <div className="flex items-center gap-2.5 flex-wrap">

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ChevronDownIcon, CheckIcon, SearchIcon, XIcon } from '@/components/ui/icons';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { ChevronDownIcon, CheckIcon, SearchIcon, XIcon, LoaderIcon } from '@/components/ui/icons';
+import { useDebouncedValue, DEFAULT_FILTER_SEARCH_DEBOUNCE_MS } from '@/hooks/useDebounce';
 import { FilterConfig, FilterOption } from './types';
 
 export interface DataTableFilterSelectProps {
@@ -20,7 +21,7 @@ export const DataTableFilterSelect: React.FC<DataTableFilterSelectProps> = ({ fi
   const listRef = useRef<HTMLDivElement>(null);
 
   const isMulti = filter.type === 'multi-select';
-  const options = filter.options || [];
+  const options = useMemo(() => filter.options || [], [filter.options]);
   const selectedValues = Array.isArray(filter.selectedValue)
     ? filter.selectedValue
     : [filter.selectedValue];
@@ -59,16 +60,23 @@ export const DataTableFilterSelect: React.FC<DataTableFilterSelectProps> = ({ fi
     };
   }, [isOpen, updateHorizontalAlignment]);
 
-  const filteredOptions = options.filter((opt) => {
-    if (!searchTerm.trim()) return true;
-    const term = searchTerm.toLowerCase();
-    return (
-      opt.label.toLowerCase().includes(term) ||
-      (opt.category && opt.category.toLowerCase().includes(term)) ||
-      (opt.badge && opt.badge.toLowerCase().includes(term)) ||
-      (opt.value && opt.value.toLowerCase().includes(term))
-    );
-  });
+  const { debouncedValue: debouncedSearchTerm, isDebouncing } = useDebouncedValue(
+    searchTerm,
+    DEFAULT_FILTER_SEARCH_DEBOUNCE_MS
+  );
+
+  const filteredOptions = useMemo(() => {
+    const trimmed = debouncedSearchTerm.trim().toLowerCase();
+    if (!trimmed) return options;
+    return options.filter((opt) => {
+      return (
+        opt.label.toLowerCase().includes(trimmed) ||
+        (opt.category && opt.category.toLowerCase().includes(trimmed)) ||
+        (opt.badge && opt.badge.toLowerCase().includes(trimmed)) ||
+        (opt.value && opt.value.toLowerCase().includes(trimmed))
+      );
+    });
+  }, [options, debouncedSearchTerm]);
 
   useEffect(() => {
     if (!isOpen || !isSearchable) return;
@@ -266,20 +274,28 @@ export const DataTableFilterSelect: React.FC<DataTableFilterSelectProps> = ({ fi
                     setHighlightedIndex(0);
                   }}
                   placeholder={`Cari ${filter.label.toLowerCase()}...`}
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:outline-none focus:border-[#4F46E5] focus:bg-white focus:ring-1 focus:ring-[#4F46E5] transition-colors"
+                  data-debouncing={isDebouncing ? 'true' : 'false'}
+                  className="w-full pl-8 pr-12 py-1.5 text-xs bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg focus:outline-none focus:border-[#4F46E5] focus:bg-white focus:ring-1 focus:ring-[#4F46E5] transition-colors"
                 />
-                {searchTerm && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchTerm('');
-                      searchInputRef.current?.focus();
-                    }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                    title="Hapus pencarian"
-                  >
-                    <XIcon className="w-3 h-3" />
-                  </button>
+                {(isDebouncing || searchTerm) && (
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {isDebouncing && searchTerm.trim().length > 0 && (
+                      <LoaderIcon className="w-3 h-3 text-[#4F46E5] animate-spin" />
+                    )}
+                    {searchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchTerm('');
+                          searchInputRef.current?.focus();
+                        }}
+                        className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                        title="Hapus pencarian"
+                      >
+                        <XIcon className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}

@@ -19,6 +19,7 @@ import {
   RowAction,
   useDataTableInteractions,
   DataTableToolbar,
+  DataTableSearch,
   DataTablePagination,
   DataTableEmptyState,
   DataTableExport,
@@ -29,8 +30,6 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { Select, SearchableSelect } from '@/components/ui/Select';
 import {
-  SearchIcon,
-  XIcon,
   PlusIcon,
   ArrowUpDownIcon,
   MoreHorizontalIcon,
@@ -1158,7 +1157,7 @@ function UsersManagementInner() {
                                   onMouseEnter={(e) => handleButtonMouseEnter(user, e, 'Aksi Anggota')}
                                   onMouseLeave={handleButtonMouseLeave}
                                   title="Aksi Anggota"
-                                  className="p-1.5 rounded-lg border border-transparent hover:border-[#CBD5E1] text-slate-500 hover:text-[#4F46E5] hover:bg-[#EEF2FF] focus:outline-none focus:ring-1 focus:ring-[#4F46E5] transition-all cursor-pointer"
+                                  className="p-1.5 text-slate-500 hover:text-[#4F46E5] bg-transparent border-0 transition-colors cursor-pointer focus:outline-none"
                                 >
                                   <MoreHorizontalIcon className="w-4 h-4" />
                                 </button>
@@ -1186,16 +1185,12 @@ function UsersManagementInner() {
           /* ==================== TAB 2: MANAJEMEN PERUSAHAAN (CRUD COMPANY) ==================== */
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-[#E2E8F0] bg-white">
-              <div className="relative flex-1 max-w-md">
-                <SearchIcon className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={companySearchQuery}
-                  onChange={(e) => setCompanySearchQuery(e.target.value)}
-                  placeholder="Cari nama perusahaan, kode tenant, NPWP, atau alamat..."
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#4F46E5]"
-                />
-              </div>
+              <DataTableSearch
+                value={companySearchQuery}
+                onChange={setCompanySearchQuery}
+                placeholder="Cari nama perusahaan, kode tenant, NPWP, atau alamat..."
+                className="flex-1 max-w-md"
+              />
 
               <div className="text-xs text-[#64748B]">
                 Menampilkan <strong className="text-[#0F172A]">{filteredCompanies.length}</strong> perusahaan
@@ -1265,9 +1260,9 @@ function UsersManagementInner() {
                                 onMouseEnter={(e) => handleCompanyButtonMouseEnter(comp, e, 'Aksi Perusahaan')}
                                 onMouseLeave={handleCompanyButtonMouseLeave}
                                 title="Menu Aksi Perusahaan"
-                                className="p-1.5 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#EEF2FF] text-slate-600 hover:text-[#4F46E5] transition-colors cursor-pointer"
+                                className="p-1.5 text-slate-500 hover:text-[#4F46E5] bg-transparent border-0 transition-colors cursor-pointer focus:outline-none"
                               >
-                                <MoreHorizontalIcon className="w-3.5 h-3.5" />
+                                <MoreHorizontalIcon className="w-4 h-4" />
                               </button>
                             </td>
                           </DataTableRow>
@@ -1637,26 +1632,13 @@ function UsersManagementInner() {
               </div>
 
               <div className="space-y-2">
-                <div className="relative">
-                  <SearchIcon className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={modalPermSearch}
-                    onChange={(e) => setModalPermSearch(e.target.value)}
-                    placeholder="Cari nama, kunci, atau deskripsi hak akses..."
-                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#4F46E5]"
-                  />
-                  {modalPermSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setModalPermSearch('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      aria-label="Hapus pencarian hak akses"
-                    >
-                      <XIcon className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                <DataTableSearch
+                  size="sm"
+                  debounceMs={200}
+                  value={modalPermSearch}
+                  onChange={setModalPermSearch}
+                  placeholder="Cari nama, kunci, atau deskripsi hak akses..."
+                />
 
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {permissionCategories.map((cat) => (

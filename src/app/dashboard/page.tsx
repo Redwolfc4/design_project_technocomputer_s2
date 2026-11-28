@@ -331,6 +331,7 @@ export default function DashboardOverviewPage() {
       <Topbar
         title="Ringkasan Utama"
         subtitle="Pantau performa pemrosesan dokumen, akurasi AI, status verifikasi, dan analisis operasional dalam satu dashboard"
+        searchValue={searchQuery}
         onSearch={(q) => setSearchQuery(q)}
       />
 
@@ -642,9 +643,9 @@ export default function DashboardOverviewPage() {
                               onMouseEnter={(e) => handleButtonMouseEnter(doc, e, 'Aksi Dokumen')}
                               onMouseLeave={handleButtonMouseLeave}
                               title="Menu Aksi"
-                              className="p-1.5 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#EEF2FF] text-slate-600 hover:text-[#4F46E5] transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 hover:text-[#4F46E5] bg-transparent border-0 transition-colors cursor-pointer focus:outline-none"
                             >
-                              <MoreHorizontalIcon className="w-3.5 h-3.5" />
+                              <MoreHorizontalIcon className="w-4 h-4" />
                             </button>
                           </td>
                         </DataTableRow>

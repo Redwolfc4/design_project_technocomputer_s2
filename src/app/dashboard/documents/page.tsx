@@ -61,15 +61,17 @@ function DocumentRepositoryContent() {
   const [typeFilter, setTypeFilter] = useState<string>(() => searchParams.get('type') || 'all');
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'all' });
   const [confidenceFilter, setConfidenceFilter] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState<string>(() => searchParams.get('q') || '');
 
   useEffect(() => {
     const s = searchParams.get('status');
     const t = searchParams.get('type');
-    if (!s && !t) return;
+    const q = searchParams.get('q');
+    if (!s && !t && q === null) return;
     const timer = setTimeout(() => {
       if (s) setStatusFilter(s);
       if (t) setTypeFilter(t);
+      if (q !== null) setSearchQuery(q);
     }, 0);
     return () => clearTimeout(timer);
   }, [searchParams]);
@@ -682,9 +684,9 @@ function DocumentRepositoryContent() {
                             onMouseEnter={(e) => handleButtonMouseEnter(doc, e, 'Aksi Dokumen')}
                             onMouseLeave={handleButtonMouseLeave}
                             title="Menu Aksi"
-                            className="p-1.5 rounded-md border border-[#CBD5E1] bg-white hover:bg-[#EEF2FF] text-slate-600 hover:text-[#4F46E5] transition-colors"
+                            className="p-1.5 text-slate-500 hover:text-[#4F46E5] bg-transparent border-0 transition-colors cursor-pointer focus:outline-none"
                           >
-                            <MoreHorizontalIcon className="w-3.5 h-3.5" />
+                            <MoreHorizontalIcon className="w-4 h-4" />
                           </button>
                         </td>
                       </DataTableRow>

@@ -2,7 +2,8 @@
 
 import React, { useState, useRef, useEffect, useMemo, useId, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDownIcon, CheckIcon, SearchIcon, XIcon, PlusIcon } from '@/components/ui/icons';
+import { ChevronDownIcon, CheckIcon, SearchIcon, XIcon, PlusIcon, LoaderIcon } from '@/components/ui/icons';
+import { useDebouncedValue, DEFAULT_FILTER_SEARCH_DEBOUNCE_MS } from '@/hooks/useDebounce';
 
 const emptySubscribe = () => () => {};
 const getClientSnapshot = () => true;
@@ -109,8 +110,13 @@ export function Select<T extends string | number = string>({
 
   const hasValue = value !== undefined && value !== null && String(value) !== '';
 
+  const { debouncedValue: debouncedSearchTerm, isDebouncing } = useDebouncedValue(
+    searchTerm,
+    DEFAULT_FILTER_SEARCH_DEBOUNCE_MS
+  );
+
   const filteredOptions = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = debouncedSearchTerm.trim().toLowerCase();
     if (!q) return options;
     return options.filter((opt) => {
       if (opt.label.toLowerCase().includes(q)) return true;
@@ -121,7 +127,7 @@ export function Select<T extends string | number = string>({
       if (opt.keywords && opt.keywords.some((kw) => kw.toLowerCase().includes(q))) return true;
       return false;
     });
-  }, [options, searchTerm]);
+  }, [options, debouncedSearchTerm]);
 
   // Custom entry option if allowCustom is active and searchTerm doesn't match an existing exact option
   const trimmedSearch = searchTerm.trim();
@@ -372,20 +378,28 @@ export function Select<T extends string | number = string>({
                       setHighlightedIndex(0);
                     }}
                     placeholder={searchPlaceholder}
-                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-lg text-[#0F172A] dark:text-slate-100 placeholder-[#94A3B8] focus:outline-none focus:border-[#4F46E5] focus:bg-white dark:focus:bg-slate-900 focus:ring-1 focus:ring-[#4F46E5] transition-colors"
+                    data-debouncing={isDebouncing ? 'true' : 'false'}
+                    className="w-full pl-8 pr-12 py-1.5 text-xs bg-[#F8FAFC] dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-lg text-[#0F172A] dark:text-slate-100 placeholder-[#94A3B8] focus:outline-none focus:border-[#4F46E5] focus:bg-white dark:focus:bg-slate-900 focus:ring-1 focus:ring-[#4F46E5] transition-colors"
                   />
-                  {searchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchTerm('');
-                        searchInputRef.current?.focus();
-                      }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
-                      aria-label="Hapus pencarian"
-                    >
-                      <XIcon className="w-3 h-3" />
-                    </button>
+                  {(isDebouncing || searchTerm) && (
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                      {isDebouncing && searchTerm.trim().length > 0 && (
+                        <LoaderIcon className="w-3 h-3 text-[#4F46E5] animate-spin" />
+                      )}
+                      {searchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchTerm('');
+                            searchInputRef.current?.focus();
+                          }}
+                          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                          aria-label="Hapus pencarian"
+                        >
+                          <XIcon className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
