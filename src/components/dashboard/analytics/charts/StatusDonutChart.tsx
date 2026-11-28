@@ -103,10 +103,10 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
   );
 
   return (
-    <div className="p-5 sm:p-6 rounded-xl border border-[#E2E8F0] bg-white shadow-xs space-y-5 min-w-0 flex flex-col justify-between select-none">
+    <div className="p-5 sm:p-6 rounded-xl border border-[#E2E8F0] bg-white shadow-xs min-w-0 flex flex-col select-none overflow-hidden">
       {/* Header with Title & Reset Button */}
-      <div className="flex items-center justify-between gap-2">
-        <div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <h3 className="text-xs sm:text-sm font-bold text-[#0F172A] tracking-tight">
             Distribusi Status Dokumen
           </h3>
@@ -118,7 +118,7 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
           <button
             type="button"
             onClick={() => onSelectStatus(null)}
-            className="text-[11px] font-bold text-[#4F46E5] hover:text-[#4338CA] bg-[#EEF2FF] hover:bg-indigo-100 px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
+            className="text-[11px] font-bold text-[#4F46E5] hover:text-[#4338CA] bg-[#EEF2FF] hover:bg-indigo-100 px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shadow-2xs shrink-0"
           >
             <span>Reset Filter</span>
             <span className="font-extrabold">✕</span>
@@ -127,14 +127,12 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
       </div>
 
       {/* Main Chart & Donut Center */}
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-6 py-1">
+      <div className="flex-1 flex flex-col 2xl:flex-row items-center justify-center gap-5 pt-5 pb-1 min-w-0">
         {/* SVG Donut Slices */}
-        <div className="relative w-[200px] h-[200px] shrink-0">
+        <div className="relative w-[192px] h-[192px] 2xl:w-[180px] 2xl:h-[180px] shrink-0">
           <svg
-            width={canvasSize}
-            height={canvasSize}
             viewBox={`0 0 ${canvasSize} ${canvasSize}`}
-            className="overflow-visible"
+            className="w-full h-full overflow-visible"
           >
             {/* Background Empty Ring (Fallback if 0 docs) */}
             {total === 0 && (
@@ -217,7 +215,7 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
         </div>
 
         {/* Legend / Breakdown List with High-Affordance Click Targets */}
-        <div className="flex-1 w-full space-y-2">
+        <div className="flex-1 w-full min-w-0 space-y-2">
           {sectors.map((seg) => {
             const isSelected = activeFilter === seg.status;
             const isHovered = hoveredStatus === seg.status;
@@ -231,15 +229,14 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
                 onClick={() =>
                   onSelectStatus(activeFilter === seg.status ? null : seg.status)
                 }
-                className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                  isSelected
+                className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2 min-w-0 ${isSelected
                     ? 'border-[#4F46E5] bg-[#EEF2FF] shadow-sm ring-2 ring-[#4F46E5]/20 font-bold'
                     : isHovered
-                    ? 'border-[#CBD5E1] bg-[#F8FAFC]'
-                    : 'border-[#E2E8F0] hover:border-[#CBD5E1] bg-white'
-                }`}
+                      ? 'border-[#CBD5E1] bg-[#F8FAFC]'
+                      : 'border-[#E2E8F0] hover:border-[#CBD5E1] bg-white'
+                  }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <span
                     className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs transition-transform duration-200"
                     style={{
@@ -248,13 +245,12 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
                     }}
                   />
                   <span
-                    className={`text-xs truncate ${
-                      isSelected
+                    className={`text-xs leading-snug ${isSelected
                         ? 'text-[#4F46E5] font-extrabold'
                         : isHovered
-                        ? 'text-[#0F172A] font-bold'
-                        : 'text-[#334155] font-medium'
-                    }`}
+                          ? 'text-[#0F172A] font-bold'
+                          : 'text-[#334155] font-medium'
+                      }`}
                   >
                     {seg.label}
                   </span>
@@ -264,11 +260,10 @@ export const StatusDonutChart: React.FC<StatusDonutChartProps> = ({
                     {seg.count} berkas
                   </span>
                   <span
-                    className={`text-[11px] font-bold tabular-nums px-2 py-0.5 rounded ${
-                      isSelected
+                    className={`text-[11px] font-bold tabular-nums px-2 py-0.5 rounded ${isSelected
                         ? 'bg-[#4F46E5] text-white shadow-2xs'
                         : 'bg-slate-100 text-[#64748B]'
-                    }`}
+                      }`}
                   >
                     {seg.percent}%
                   </span>
