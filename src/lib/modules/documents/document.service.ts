@@ -124,7 +124,7 @@ export class DocumentService {
     const syncedFields = current.fields.map((field) => {
       if (
         scalarMetadata.fileNumber !== undefined &&
-        ['invoice_number', 'document_number', 'po_number', 'contract_number'].includes(field.key)
+        ['nsfp', 'invoice_number', 'document_number', 'po_number', 'contract_number', 'bupot_number', 'receipt_number'].includes(field.key)
       ) {
         return { ...field, value: scalarMetadata.fileNumber, isEdited: field.value !== scalarMetadata.fileNumber || field.isEdited };
       }
@@ -136,13 +136,13 @@ export class DocumentService {
       }
       if (
         scalarMetadata.vendorTaxId !== undefined &&
-        ['vendor_tax_id', 'npwp'].includes(field.key)
+        ['vendor_npwp', 'vendor_tax_id', 'npwp'].includes(field.key)
       ) {
         return { ...field, value: scalarMetadata.vendorTaxId, isEdited: field.value !== scalarMetadata.vendorTaxId || field.isEdited };
       }
       if (
         scalarMetadata.totalAmount !== undefined &&
-        ['total_amount', 'grand_total'].includes(field.key)
+        ['total_amount', 'grand_total', 'contract_value'].includes(field.key)
       ) {
         return { ...field, value: scalarMetadata.totalAmount, isEdited: field.value !== scalarMetadata.totalAmount || field.isEdited };
       }

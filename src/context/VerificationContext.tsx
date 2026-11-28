@@ -124,57 +124,96 @@ export function VerificationProvider({
     return drafts[activeDocId];
   }, [drafts, activeDocId]);
 
-  // Function to perform actual persist to storage & state
+  // Function to perform actual persist to storage & state synchronously
   const commitSave = useCallback((documentId: string, currentDraft: DocumentDraft) => {
-    setDocuments((prevDocs) => {
-      const doc = prevDocs.find((d) => d.id === documentId);
-      if (!doc) return prevDocs;
+    const doc =
+      MockDocumentService.getDocumentById(documentId, activeCompanyId) ||
+      documents.find((d) => d.id === documentId);
+    if (!doc || doc.status === 'approved' || doc.status === 'rejected') {
+      return;
+    }
 
-      // Calculate total amount if changed
-      let updatedTotalAmount = doc.totalAmount;
-      const totalAmountField = currentDraft.fields.find(
-        (f) => f.id === 'total_amount' || f.label.toLowerCase().includes('total')
-      );
-      if (totalAmountField) {
-        const numericVal =
-          typeof totalAmountField.value === 'number'
-            ? totalAmountField.value
-            : parseFloat(String(totalAmountField.value).replace(/[^0-9.-]+/g, ''));
-        if (!isNaN(numericVal) && numericVal > 0) {
-          updatedTotalAmount = numericVal;
-        }
+    const parseFieldNumber = (val: string | number | undefined): number | null => {
+      if (val === undefined || val === null) return null;
+      if (typeof val === 'number') return isNaN(val) ? null : val;
+      const cleaned = String(val).replace(/[^0-9.-]+/g, '');
+      if (!cleaned) return null;
+      const num = parseFloat(cleaned);
+      return isNaN(num) ? null : num;
+    };
+
+    // Sync top-level document metadata from edited fields so Repository, Dashboard & Export stay consistent
+    const fileNumberField = currentDraft.fields.find((f) =>
+      ['nsfp', 'invoice_number', 'document_number', 'po_number', 'contract_number', 'bupot_number', 'receipt_number'].includes(f.key)
+    );
+    const vendorNameField = currentDraft.fields.find((f) =>
+      ['vendor_name', 'supplier_name', 'party_name'].includes(f.key)
+    );
+    const vendorTaxIdField = currentDraft.fields.find((f) =>
+      ['vendor_npwp', 'vendor_tax_id', 'npwp'].includes(f.key)
+    );
+    const subtotalField = currentDraft.fields.find((f) =>
+      ['dpp_subtotal', 'subtotal_amount', 'subtotal', 'dpp'].includes(f.key)
+    );
+    const taxAmountField = currentDraft.fields.find((f) =>
+      ['ppn_amount', 'tax_amount', 'tax_withheld', 'pph_amount'].includes(f.key)
+    );
+    const totalAmountField = currentDraft.fields.find(
+      (f) => ['total_amount', 'grand_total', 'contract_value'].includes(f.key) || f.id === 'total_amount' || f.label.toLowerCase().includes('total')
+    );
+
+    const updatedFileNumber =
+      fileNumberField && String(fileNumberField.value).trim()
+        ? String(fileNumberField.value).trim()
+        : doc.fileNumber;
+    const updatedVendorName =
+      vendorNameField && String(vendorNameField.value).trim()
+        ? String(vendorNameField.value).trim()
+        : doc.vendorName;
+    const updatedVendorTaxId =
+      vendorTaxIdField && String(vendorTaxIdField.value).trim()
+        ? String(vendorTaxIdField.value).trim()
+        : doc.vendorTaxId;
+    const parsedSubtotal = parseFieldNumber(subtotalField?.value);
+    const updatedSubtotal = parsedSubtotal !== null && parsedSubtotal >= 0 ? parsedSubtotal : doc.subtotal;
+    const parsedTax = parseFieldNumber(taxAmountField?.value);
+    const updatedTaxAmount = parsedTax !== null && parsedTax >= 0 ? parsedTax : doc.taxAmount;
+    const parsedTotal = parseFieldNumber(totalAmountField?.value);
+    const updatedTotalAmount = parsedTotal !== null && parsedTotal > 0 ? parsedTotal : doc.totalAmount;
+
+    // Sync notes
+    const updatedNotes = [...doc.notes];
+    if (currentDraft.reviewerNote) {
+      const existingLastNote =
+        updatedNotes.length > 0 ? updatedNotes[updatedNotes.length - 1].message : '';
+      if (currentDraft.reviewerNote !== existingLastNote) {
+        const currentUser = MockDocumentService.getCurrentUser();
+        updatedNotes.push({
+          id: `note-${Date.now()}`,
+          author: currentUser.name,
+          authorRole: 'Reviewer',
+          timestamp: new Date().toISOString(),
+          message: currentDraft.reviewerNote,
+          type: 'note',
+        });
       }
+    }
 
-      // Sync notes
-      const updatedNotes = [...doc.notes];
-      if (currentDraft.reviewerNote) {
-        const existingLastNote =
-          updatedNotes.length > 0 ? updatedNotes[updatedNotes.length - 1].message : '';
-        if (currentDraft.reviewerNote !== existingLastNote) {
-          const currentUser = MockDocumentService.getCurrentUser();
-          updatedNotes.push({
-            id: `note-${Date.now()}`,
-            author: currentUser.name,
-            authorRole: 'Reviewer',
-            timestamp: new Date().toISOString(),
-            message: currentDraft.reviewerNote,
-            type: 'note',
-          });
-        }
-      }
+    const updatedDoc: DocumentRecord = {
+      ...doc,
+      fileNumber: updatedFileNumber,
+      vendorName: updatedVendorName,
+      vendorTaxId: updatedVendorTaxId,
+      subtotal: updatedSubtotal,
+      taxAmount: updatedTaxAmount,
+      totalAmount: updatedTotalAmount,
+      fields: JSON.parse(JSON.stringify(currentDraft.fields)),
+      notes: updatedNotes,
+    };
 
-      const updatedDoc: DocumentRecord = {
-        ...doc,
-        fields: JSON.parse(JSON.stringify(currentDraft.fields)),
-        totalAmount: updatedTotalAmount,
-        notes: updatedNotes,
-      };
-
-      // Persist strictly within activeCompanyId
-      MockDocumentService.saveDocument(updatedDoc, activeCompanyId);
-
-      return prevDocs.map((d) => (d.id === documentId ? updatedDoc : d));
-    });
+    // Persist strictly within activeCompanyId BEFORE any status transition
+    MockDocumentService.saveDocument(updatedDoc, activeCompanyId);
+    setDocuments((prevDocs) => prevDocs.map((d) => (d.id === documentId ? updatedDoc : d)));
 
     // Update draft saving state
     setDrafts((prev) => {
@@ -189,7 +228,7 @@ export function VerificationProvider({
         },
       };
     });
-  }, [activeCompanyId]);
+  }, [activeCompanyId, documents]);
 
   // Debounced auto-save schedule (400ms)
   const triggerDebouncedAutoSave = useCallback((documentId: string, updatedDraft: DocumentDraft) => {

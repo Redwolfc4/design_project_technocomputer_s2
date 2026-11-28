@@ -36,6 +36,9 @@ export class MockDocumentService {
         (d) => d.id === doc.id && (!companyId || d.companyId === companyId)
       );
       if (index >= 0) {
+        if (storedRaw[index].status === 'approved' || storedRaw[index].status === 'rejected') {
+          return;
+        }
         storedRaw[index] = { ...doc, companyId: existing.companyId };
         safeLocalStorageSet(STORAGE_KEYS.DOCUMENTS, storedRaw);
       }
