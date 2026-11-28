@@ -30,6 +30,15 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
   const [newCompanyTaxId, setNewCompanyTaxId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const handleSelectRole = (nextRole: UserRole) => {
+    setSelectedRole(nextRole);
+    if (nextRole === 'developer') {
+      setSelectedCompanyId('all');
+    } else if (selectedCompanyId === 'all') {
+      setSelectedCompanyId(companies[0]?.id || 'comp-01');
+    }
+  };
+
   const handleCreateQuickCompany = () => {
     const res = CompanyService.createCompany({
       name: newCompanyName,
@@ -68,9 +77,14 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
       return;
     }
 
+    const isDev = selectedRole === 'developer';
     const selectedCompany =
-      CompanyService.getCompanyById(selectedCompanyId) || CompanyService.getCompanies()[0];
-    const companyDepts = CompanyService.getDepartments(selectedCompany.id);
+      selectedCompanyId !== 'all'
+        ? CompanyService.getCompanyById(selectedCompanyId) || CompanyService.getCompanies()[0]
+        : null;
+    const companyDepts = selectedCompany
+      ? CompanyService.getDepartments(selectedCompany.id)
+      : [];
     const matchingDept =
       companyDepts.find((d) => d.name.toLowerCase() === basePersona.department.toLowerCase())?.name ||
       companyDepts[0]?.name ||
@@ -78,7 +92,7 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
 
     const scopedPersona = {
       ...basePersona,
-      companyId: selectedCompany.id,
+      companyId: isDev ? (selectedCompany ? selectedCompany.id : 'all') : selectedCompany?.id || 'comp-01',
       department: matchingDept,
     };
 
@@ -87,10 +101,12 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
       MockDocumentService.setCurrentUser(scopedPersona);
       MockAuthService.loginDemo(scopedPersona);
       toast.success(
-        `Masuk sebagai ${scopedPersona.name} (${scopedPersona.roleTitle}) pada scope terisolasi ${selectedCompany.name}.`,
+        `Masuk sebagai ${scopedPersona.name} (${scopedPersona.roleTitle}) pada scope ${
+          selectedCompany ? selectedCompany.name : 'Semua Perusahaan (Global Developer)'
+        }.`,
         {
           title: 'Mode Demo Aktif',
-          badge: selectedCompany.code,
+          badge: selectedCompany ? selectedCompany.code : 'GLOBAL',
         }
       );
       router.push('/demo/dashboard');
@@ -131,12 +147,24 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
             <Select<string>
               value={selectedCompanyId}
               onChange={(val) => setSelectedCompanyId(val)}
-              options={companies.map((c) => ({
-                value: c.id,
-                label: c.name,
-                description: `NPWP: ${c.taxId}`,
-                badge: c.code,
-              }))}
+              options={[
+                ...(selectedRole === 'developer'
+                  ? [
+                      {
+                        value: 'all',
+                        label: 'Semua Perusahaan (Global Developer)',
+                        description: 'Lihat seluruh data & filter lintas perusahaan',
+                        badge: 'ALL',
+                      },
+                    ]
+                  : []),
+                ...companies.map((c) => ({
+                  value: c.id,
+                  label: c.name,
+                  description: `NPWP: ${c.taxId}`,
+                  badge: c.code,
+                })),
+              ]}
               aria-label="Pilih Perusahaan Simulasi"
             />
 
@@ -184,7 +212,7 @@ export const DemoLoginForm: React.FC<DemoLoginFormProps> = ({ onSwitchToRegister
                 return (
                   <div
                     key={persona.id}
-                    onClick={() => setSelectedRole(persona.role)}
+                    onClick={() => handleSelectRole(persona.role)}
                     className={`p-3 rounded-xl border-2 cursor-pointer transition-all flex items-center justify-between ${
                       isChecked
                         ? 'border-[#4F46E5] bg-[#EEF2FF]/60 shadow-sm ring-2 ring-[#4F46E5]/10'

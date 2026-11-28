@@ -57,9 +57,7 @@ export default function DashboardOverviewPage() {
     activeDepartment,
   } = useAppScope();
   const toast = useToast();
-  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
-    DocumentService.getDocuments(activeCompanyId)
-  );
+  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [previewDoc, setPreviewDoc] = useState<DocumentRecord | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeStatusFilter, setActiveStatusFilter] = useState<DocumentStatus | null>(null);
@@ -93,10 +91,10 @@ export default function DashboardOverviewPage() {
     }
   }, [toast]);
 
-  // Filtered documents strictly bound to activeCompanyId
+  // Filtered documents strictly bound to activeCompanyId ('all' permitted only for developer)
   const filteredDocuments = useMemo(() => {
     return documents.filter((d) => {
-      if (d.companyId !== activeCompanyId) {
+      if (activeCompanyId !== 'all' && d.companyId !== activeCompanyId) {
         return false;
       }
       if (activeDepartment && activeDepartment.id !== 'all' && d.department) {
@@ -122,6 +120,7 @@ export default function DashboardOverviewPage() {
     activeStatusFilter !== null ||
     activeTypeFilter !== null ||
     activeDateRange.preset !== 'all' ||
+    (canChangeCompany && activeCompanyId !== 'all') ||
     (canChangeDepartment && activeDepartmentId !== 'all');
 
   const handleResetFilters = () => {
@@ -129,6 +128,7 @@ export default function DashboardOverviewPage() {
     setActiveTypeFilter(null);
     setActiveDateRange({ preset: 'all' });
     setSearchQuery('');
+    if (canChangeCompany) setActiveCompanyId('all');
     if (canChangeDepartment) setActiveDepartmentId('all');
   };
 

@@ -174,7 +174,7 @@ export class MemberService {
     const members = this.getAllRawMembers();
     const target = members.find((m) => m.id === id);
     if (!target) return { success: false, error: 'Anggota tidak ditemukan.' };
-    if (target.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && target.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Anda tidak dapat menghapus anggota perusahaan lain.',

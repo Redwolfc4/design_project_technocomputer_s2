@@ -4,30 +4,34 @@ import React, { useState, useEffect } from 'react';
 import { Topbar } from '@/components/layout/Topbar';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionHeader } from '@/components/shared/SectionHeader';
-import { SettingService } from '@/lib/modules/settings/setting.service';
+import { SettingService, INITIAL_SETTINGS } from '@/lib/modules/settings/setting.service';
 import { WorkspaceSettings } from '@/types';
 import { CheckIcon, BuildingIcon } from '@/components/ui/icons';
 import { WebhookConfigSection } from '@/components/dashboard/settings/WebhookConfigSection';
 import { useToast } from '@/context/ToastContext';
 import { useAppRoutes } from '@/context/RouteContext';
+import { Select } from '@/components/ui/Select';
 import { useAppScope } from '@/context/ScopeContext';
 
 export default function WorkspaceSettingsPage() {
   const toast = useToast();
   const { isDemo } = useAppRoutes();
-  const { activeCompanyId, activeCompany } = useAppScope();
-  const [settings, setSettings] = useState<WorkspaceSettings>(() =>
-    SettingService.getSettings(activeCompanyId)
-  );
+  const { activeCompanyId, activeCompany, canChangeCompany, allowedCompanies, setActiveCompanyId } =
+    useAppScope();
+  const resolvedSettingsCompanyId =
+    activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId;
+  const resolvedCompanyObj =
+    activeCompany || allowedCompanies.find((c) => c.id === resolvedSettingsCompanyId) || null;
+  const [settings, setSettings] = useState<WorkspaceSettings>(INITIAL_SETTINGS);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setSettings(SettingService.getSettings(activeCompanyId));
+      setSettings(SettingService.getSettings(resolvedSettingsCompanyId));
       setSavedSuccess(false);
     }, 0);
     return () => clearTimeout(timer);
-  }, [activeCompanyId]);
+  }, [resolvedSettingsCompanyId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,13 +109,13 @@ export default function WorkspaceSettingsPage() {
     SettingService.updateSettings(
       {
         ...settings,
-        companyId: activeCompanyId,
+        companyId: resolvedSettingsCompanyId,
         workspaceName: settings.workspaceName.trim(),
         companyName: settings.companyName.trim(),
         taxId: settings.taxId.trim(),
       },
       undefined,
-      activeCompanyId
+      resolvedSettingsCompanyId
     );
     setSavedSuccess(true);
     toast.success(
@@ -146,10 +150,29 @@ export default function WorkspaceSettingsPage() {
               title="Parameter Workspace Enterprise"
               description="Konfigurasi disimpan terpisah per scope perusahaan (multi-tenant isolation)."
             />
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#EEF2FF] border border-indigo-200 text-xs font-bold text-[#4F46E5] shrink-0">
-              <BuildingIcon className="w-4 h-4 shrink-0" />
-              <span>{activeCompany?.name || settings.companyName} ({activeCompany?.code || activeCompanyId})</span>
-            </span>
+            {canChangeCompany ? (
+              <div className="min-w-[260px]">
+                <Select<string>
+                  size="sm"
+                  value={resolvedSettingsCompanyId}
+                  onChange={(val) => setActiveCompanyId(val)}
+                  aria-label="Pilih Perusahaan Pengaturan"
+                  options={allowedCompanies.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    badge: c.code,
+                  }))}
+                />
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#EEF2FF] border border-indigo-200 text-xs font-bold text-[#4F46E5] shrink-0">
+                <BuildingIcon className="w-4 h-4 shrink-0" />
+                <span>
+                  {resolvedCompanyObj?.name || settings.companyName} (
+                  {resolvedCompanyObj?.code || resolvedSettingsCompanyId})
+                </span>
+              </span>
+            )}
           </div>
 
           <div className="space-y-4">
@@ -223,7 +246,7 @@ export default function WorkspaceSettingsPage() {
             </div>
 
             <WebhookConfigSection
-              key={activeCompanyId}
+              key={resolvedSettingsCompanyId}
               initialUrl={settings.webhookUrl}
               onChange={(cfg) =>
                 setSettings((prev) => ({

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Topbar } from '@/components/layout/Topbar';
 import { DocumentService } from '@/lib/modules/documents/document.service';
@@ -56,9 +56,7 @@ function DocumentRepositoryContent() {
   } = useAppScope();
   const toast = useToast();
   const searchParams = useSearchParams();
-  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
-    DocumentService.getDocuments(activeCompanyId)
-  );
+  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>(() => searchParams.get('status') || 'all');
   const [typeFilter, setTypeFilter] = useState<string>(() => searchParams.get('type') || 'all');
   const [dateRange, setDateRange] = useState<DateRangeValue>({ preset: 'all' });
@@ -68,8 +66,12 @@ function DocumentRepositoryContent() {
   useEffect(() => {
     const s = searchParams.get('status');
     const t = searchParams.get('type');
-    if (s) setStatusFilter(s);
-    if (t) setTypeFilter(t);
+    if (!s && !t) return;
+    const timer = setTimeout(() => {
+      if (s) setStatusFilter(s);
+      if (t) setTypeFilter(t);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [searchParams]);
 
   // Modals & Interactivity
@@ -164,6 +166,7 @@ function DocumentRepositoryContent() {
         vendorName: trimmedVendor,
         vendorTaxId: editFormData.vendorTaxId.trim(),
         totalAmount: parsed.amount,
+        currency: editFormData.currency,
         notes: editFormData.notes.trim() || undefined,
       },
       undefined,
@@ -176,6 +179,9 @@ function DocumentRepositoryContent() {
     }
 
     setDocuments(DocumentService.getDocuments(activeCompanyId));
+    if (res.document && previewDoc?.id === res.document.id) {
+      setPreviewDoc(res.document);
+    }
     setEditDoc(null);
     toast.success(`Metadata dokumen ${trimmedNumber} berhasil diperbarui!`, {
       title: 'Metadata Disimpan',
@@ -206,8 +212,8 @@ function DocumentRepositoryContent() {
 
   const filteredDocs = useMemo(() => {
     return documents.filter((doc) => {
-      // 0. Strict Company & Department Isolation
-      if (doc.companyId !== activeCompanyId) return false;
+      // 0. Strict Company & Department Isolation ('all' permitted only for developer)
+      if (activeCompanyId !== 'all' && doc.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const docDept = doc.department;
         if (docDept && docDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -246,7 +252,8 @@ function DocumentRepositoryContent() {
 
   // Reset page when filter/search/scope changes
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, statusFilter, typeFilter, confidenceFilter, dateRange, activeCompanyId, activeDepartment, pageSize]);
 
   const isFilterActive =
@@ -534,7 +541,7 @@ function DocumentRepositoryContent() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [router]
+    [router, activeCompanyId]
   );
 
   return (

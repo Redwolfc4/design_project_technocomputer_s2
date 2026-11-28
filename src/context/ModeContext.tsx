@@ -81,10 +81,12 @@ export const ModeProvider: React.FC<{ children: React.ReactNode; defaultMode?: A
   const isProduction = mode === 'production';
 
   const resolvedCompanyName =
-    user?.companyName ||
-    (isHydrated ? CompanyService.getCompanyById(user?.companyId || '')?.name : undefined) ||
-    CompanyService.getCompanies()[0]?.name ||
-    'PT Nusantara Teknologi Cipta Tbk (HQ Jakarta)';
+    user?.role?.toLowerCase() === 'developer' && user?.companyId === 'all'
+      ? 'Semua Perusahaan (Global Developer)'
+      : user?.companyName ||
+        (isHydrated ? CompanyService.getCompanyById(user?.companyId || '')?.name : undefined) ||
+        CompanyService.getCompanies()[0]?.name ||
+        'PT Nusantara Teknologi Cipta Tbk (HQ Jakarta)';
 
   const tenantName = isProduction
     ? resolvedCompanyName

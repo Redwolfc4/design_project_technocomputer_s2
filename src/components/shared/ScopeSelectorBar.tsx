@@ -27,25 +27,36 @@ export const ScopeSelectorBar: React.FC<ScopeSelectorBarProps> = ({
     setActiveDepartmentId,
   } = useAppScope();
 
-  const companyOptions: SelectOption[] = useMemo(
-    () =>
-      allowedCompanies.map((c) => ({
-        value: c.id,
-        label: compact ? c.code : c.name,
-        badge: compact ? undefined : c.code,
-      })),
-    [allowedCompanies, compact]
-  );
+  const companyOptions: SelectOption[] = useMemo(() => {
+    const mapped = allowedCompanies.map((c) => ({
+      value: c.id,
+      label: compact ? c.code : c.name,
+      badge: compact ? undefined : c.code,
+    }));
+    if (canChangeCompany) {
+      return [{ value: 'all', label: 'Semua Perusahaan (Global)', badge: 'All' }, ...mapped];
+    }
+    return mapped;
+  }, [allowedCompanies, compact, canChangeCompany]);
+
+  const companyCodeMap = useMemo(() => {
+    const map = new Map<string, string>();
+    allowedCompanies.forEach((c) => map.set(c.id, c.code));
+    return map;
+  }, [allowedCompanies]);
 
   const departmentOptions: SelectOption[] = useMemo(
     () => [
       { value: 'all', label: 'Semua Departemen' },
       ...allowedDepartments.map((d) => ({
         value: d.id,
-        label: d.name,
+        label:
+          activeCompanyId === 'all' && companyCodeMap.has(d.companyId)
+            ? `${companyCodeMap.get(d.companyId)} · ${d.name}`
+            : d.name,
       })),
     ],
-    [allowedDepartments]
+    [allowedDepartments, activeCompanyId, companyCodeMap]
   );
 
   return (

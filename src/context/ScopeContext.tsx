@@ -23,7 +23,7 @@ export interface ScopeContextValue {
   companies: CompanyScope[];
   allowedCompanies: CompanyScope[];
   allowedDepartments: DepartmentScope[];
-  activeCompanyId: string; // Strictly resolved company.id (never leaks cross-tenant 'all')
+  activeCompanyId: string; // 'all' for developer global view, or concrete company.id
   activeDepartmentId: string; // 'all' or department.id within activeCompany
   activeCompany: CompanyScope | null;
   activeDepartment: DepartmentScope | null;
@@ -66,54 +66,102 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [refreshCompanies]);
 
-  // Strict single-company tenant isolation:
-  // Even super_admin / CISO / supervisor is strictly bound to their assigned companyId.
+  const effectiveRole = useMemo(() => {
+    if (!isHydrated) return undefined;
+    if (user?.role) return user.role.toLowerCase();
+    if (isDemo) {
+      return MockDocumentService.getCurrentUser()?.role?.toLowerCase();
+    }
+    return undefined;
+  }, [isHydrated, user, isDemo]);
+
+  // Role Tier: ONLY 'developer' unlocks cross-company global visibility & company filter!
+  // All company-bound roles ('super_admin', 'finance_supervisor', 'document_reviewer', 'auditor', 'enterprise_member')
+  // remain strictly isolated to their single assigned company.
   const roleTier: ScopeRoleTier = useMemo(() => {
-    if (!user) return isDemo ? 'admin' : 'supervisor';
-    const r = user.role.toLowerCase();
-    if (r === 'super_admin' || r === 'ciso' || r.includes('admin') || r === 'enterprise_member') {
+    if (!effectiveRole) return isDemo ? 'admin' : 'supervisor';
+    if (effectiveRole === 'developer') return 'developer';
+    if (
+      effectiveRole === 'super_admin' ||
+      effectiveRole === 'ciso' ||
+      effectiveRole.includes('admin') ||
+      effectiveRole === 'enterprise_member'
+    ) {
       return 'admin';
     }
     return 'supervisor';
-  }, [user, isDemo]);
+  }, [effectiveRole, isDemo]);
 
-  // Assigned Company ID resolved ONLY from authenticated user / demo persona (fallback to first seeded company)
+  const canChangeCompany = roleTier === 'developer';
+  const canChangeDepartment = true;
+
+  // Assigned Company ID resolved strictly for non-developer users
   const assignedCompanyId = useMemo(() => {
     const fallbackId = companies[0]?.id || 'comp-01';
     if (!isHydrated) return fallbackId;
+    if (roleTier === 'developer') {
+      const userComp = user?.companyId;
+      if (userComp === 'all' || (userComp && companies.some((c) => c.id === userComp))) {
+        return userComp;
+      }
+      return 'all';
+    }
     const userCompanyId = user?.companyId;
-    if (userCompanyId && companies.some((c) => c.id === userCompanyId)) {
+    if (userCompanyId && userCompanyId !== 'all' && companies.some((c) => c.id === userCompanyId)) {
       return userCompanyId;
     }
     if (isDemo) {
       const demoPersona = MockDocumentService.getCurrentUser();
-      if (demoPersona?.companyId && companies.some((c) => c.id === demoPersona.companyId)) {
+      if (
+        demoPersona?.companyId &&
+        demoPersona.companyId !== 'all' &&
+        companies.some((c) => c.id === demoPersona.companyId)
+      ) {
         return demoPersona.companyId;
       }
     }
     return fallbackId;
-  }, [user, isDemo, companies, isHydrated]);
+  }, [user, isDemo, companies, isHydrated, roleTier]);
 
-  // Cross-company viewing is disabled to prevent tenant data leaks
-  const canChangeCompany = false;
-  // Within the user's OWN company, users can inspect/filter departments belonging strictly to that company
-  const canChangeDepartment = true;
-
+  // Developer sees ALL companies; every other user sees strictly ONLY their own company
   const allowedCompanies = useMemo(() => {
+    if (roleTier === 'developer') return companies;
     const matched = companies.find((c) => c.id === assignedCompanyId);
     return matched ? [matched] : companies.slice(0, 1);
-  }, [companies, assignedCompanyId]);
+  }, [companies, assignedCompanyId, roleTier]);
 
-  const activeCompanyId = assignedCompanyId;
+  const [developerSelectedCompanyId, setDeveloperSelectedCompanyId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = sessionStorage.getItem(STORAGE_KEY_COMPANY);
+      if (saved) return saved;
+    }
+    return 'all';
+  });
 
-  // Enforce strict lock to assignedCompanyId in sessionStorage whenever session/user changes
+  const activeCompanyId = useMemo(() => {
+    if (!isHydrated) return INITIAL_COMPANIES[0].id;
+    if (roleTier === 'developer') {
+      if (
+        developerSelectedCompanyId === 'all' ||
+        companies.some((c) => c.id === developerSelectedCompanyId)
+      ) {
+        return developerSelectedCompanyId;
+      }
+      return 'all';
+    }
+    return assignedCompanyId;
+  }, [isHydrated, roleTier, developerSelectedCompanyId, companies, assignedCompanyId]);
+
   useEffect(() => {
     if (isHydrated && typeof window !== 'undefined') {
-      sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+      sessionStorage.setItem(STORAGE_KEY_COMPANY, activeCompanyId);
     }
-  }, [assignedCompanyId, isHydrated]);
+  }, [activeCompanyId, isHydrated]);
 
   const allowedDepartments = useMemo(() => {
+    if (activeCompanyId === 'all') {
+      return departments;
+    }
     return departments.filter((d) => d.companyId === activeCompanyId);
   }, [departments, activeCompanyId]);
 
@@ -125,11 +173,10 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'all';
   });
 
-  // Always resolve department safely within the active company
   const activeDepartmentId = useMemo(() => {
     if (!isHydrated || selectedDepartmentId === 'all') return 'all';
     const belongsToCompany = departments.some(
-      (d) => d.companyId === activeCompanyId && d.id === selectedDepartmentId
+      (d) => (activeCompanyId === 'all' || d.companyId === activeCompanyId) && d.id === selectedDepartmentId
     );
     return belongsToCompany ? selectedDepartmentId : 'all';
   }, [isHydrated, selectedDepartmentId, departments, activeCompanyId]);
@@ -142,22 +189,27 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const setActiveCompanyId = useCallback(
     (requestedCompId: string) => {
-      // Security enforcement: ignore unauthorized company switches or 'all' requests
-      if (requestedCompId !== assignedCompanyId) {
+      if (roleTier !== 'developer') {
+        // Strict tenant lock for non-developer users
         return;
       }
+      const nextComp =
+        requestedCompId === 'all' || companies.some((c) => c.id === requestedCompId)
+          ? requestedCompId
+          : 'all';
+      setDeveloperSelectedCompanyId(nextComp);
       if (typeof window !== 'undefined') {
-        sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+        sessionStorage.setItem(STORAGE_KEY_COMPANY, nextComp);
       }
     },
-    [assignedCompanyId]
+    [roleTier, companies]
   );
 
   const setActiveDepartmentId = useCallback(
     (newDeptId: string) => {
       if (newDeptId !== 'all') {
         const belongsToCompany = departments.some(
-          (d) => d.companyId === activeCompanyId && d.id === newDeptId
+          (d) => (activeCompanyId === 'all' || d.companyId === activeCompanyId) && d.id === newDeptId
         );
         if (!belongsToCompany) return;
       }
@@ -170,21 +222,27 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const resetScope = useCallback(() => {
+    if (roleTier === 'developer') {
+      setDeveloperSelectedCompanyId('all');
+    }
     setSelectedDepartmentIdState('all');
     if (typeof window !== 'undefined') {
-      sessionStorage.setItem(STORAGE_KEY_COMPANY, assignedCompanyId);
+      sessionStorage.setItem(STORAGE_KEY_COMPANY, roleTier === 'developer' ? 'all' : assignedCompanyId);
       sessionStorage.setItem(STORAGE_KEY_DEPARTMENT, 'all');
     }
-  }, [assignedCompanyId]);
+  }, [roleTier, assignedCompanyId]);
 
   const activeCompany = useMemo(() => {
+    if (activeCompanyId === 'all') return null;
     return companies.find((c) => c.id === activeCompanyId) || allowedCompanies[0] || null;
   }, [companies, allowedCompanies, activeCompanyId]);
 
   const activeDepartment = useMemo(() => {
     if (activeDepartmentId === 'all') return null;
     return (
-      departments.find((d) => d.id === activeDepartmentId && d.companyId === activeCompanyId) || null
+      departments.find(
+        (d) => d.id === activeDepartmentId && (activeCompanyId === 'all' || d.companyId === activeCompanyId)
+      ) || null
     );
   }, [departments, activeDepartmentId, activeCompanyId]);
 

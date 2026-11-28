@@ -32,10 +32,9 @@ type QuickPeriod = 'all' | '7d' | '30d';
 
 export default function AnalyticsDashboardPage() {
   const toast = useToast();
-  const { activeCompanyId, activeDepartment } = useAppScope();
-  const [documents, setDocuments] = useState<DocumentRecord[]>(() =>
-    DocumentService.getDocuments(activeCompanyId)
-  );
+  const { activeCompanyId, setActiveCompanyId, allowedCompanies, canChangeCompany, activeDepartment } =
+    useAppScope();
+  const [documents, setDocuments] = useState<DocumentRecord[]>([]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -67,7 +66,7 @@ export default function AnalyticsDashboardPage() {
 
   const filteredDocuments = useMemo(() => {
     return documents.filter((d) => {
-      if (d.companyId !== activeCompanyId) return false;
+      if (activeCompanyId !== 'all' && d.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all' && d.department) {
         if (d.department.toLowerCase() !== activeDepartment.name.toLowerCase()) return false;
       }
@@ -81,18 +80,37 @@ export default function AnalyticsDashboardPage() {
   const isFilterActive =
     typeFilter !== 'all' ||
     statusFilter !== 'all' ||
-    Boolean(dateRange && dateRange.preset !== 'all');
+    Boolean(dateRange && dateRange.preset !== 'all') ||
+    (canChangeCompany && activeCompanyId !== 'all');
 
   const handleResetFilters = () => {
     setQuickPeriod('all');
     setDateRange({ preset: 'all' });
     setTypeFilter('all');
     setStatusFilter('all');
+    if (canChangeCompany) setActiveCompanyId('all');
     toast.info('Filter analitik operasional berhasil direset.', { title: 'Filter Direset' });
   };
 
   const filterConfigs: FilterConfig[] = useMemo(
     () => [
+      ...(canChangeCompany
+        ? [
+            {
+              id: 'companyScope',
+              label: 'Perusahaan (Scope)',
+              type: 'select' as const,
+              placeholder: 'Semua Perusahaan',
+              searchable: true,
+              options: [
+                { label: 'Semua Perusahaan', value: 'all' },
+                ...allowedCompanies.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+              ],
+              selectedValue: activeCompanyId,
+              onChange: (val: string | string[]) => setActiveCompanyId(val as string),
+            },
+          ]
+        : []),
       {
         id: 'dateRange',
         label: 'Rentang Tanggal Masuk',
@@ -140,7 +158,7 @@ export default function AnalyticsDashboardPage() {
         onChange: (val) => setStatusFilter(val || 'all'),
       },
     ],
-    [dateRange, typeFilter, statusFilter]
+    [canChangeCompany, allowedCompanies, activeCompanyId, setActiveCompanyId, dateRange, typeFilter, statusFilter]
   );
 
   const totalDocs = filteredDocuments.length;

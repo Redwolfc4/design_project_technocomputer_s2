@@ -1,13 +1,17 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Topbar } from '@/components/layout/Topbar';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { useAppScope } from '@/context/ScopeContext';
+import { useAppMode } from '@/context/ModeContext';
 import { useToast } from '@/context/ToastContext';
-import { RBACMember } from '@/types';
+import { CompanyScope, RBACMember } from '@/types';
 import { ALL_AVAILABLE_PERMISSIONS } from '@/lib/mocks/rbacUsers';
 import { MemberService } from '@/lib/modules/members/member.service';
+import { CompanyService } from '@/lib/modules/companies/company.service';
+import { DocumentService } from '@/lib/modules/documents/document.service';
 import { RBACActionMenu } from '@/components/shared/RBACActionMenu';
 import {
   DataTableRow,
@@ -21,16 +25,34 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
-import { SearchableSelect } from '@/components/ui/Select';
+import { Select, SearchableSelect } from '@/components/ui/Select';
 import {
   SearchIcon,
   XIcon,
   PlusIcon,
   ArrowUpDownIcon,
   MoreHorizontalIcon,
+  BuildingIcon,
+  UsersIcon,
+  PencilIcon,
+  TrashIcon,
 } from '@/components/ui/icons';
 
-export default function UsersManagementPage() {
+type ActiveUsersTab = 'members' | 'companies';
+
+const ROLE_OPTIONS = [
+  { value: 'custom_member', label: 'Anggota Operasional (Custom)', badge: 'Staff' },
+  { value: 'document_reviewer', label: 'Document Specialist (HITL)', badge: 'HITL' },
+  { value: 'finance_supervisor', label: 'Finance & Tax Supervisor', badge: 'Approval' },
+  { value: 'auditor', label: 'Compliance Auditor', badge: 'Audit' },
+  { value: 'super_admin', label: 'Super Admin Perusahaan', badge: 'Admin' },
+  { value: 'developer', label: 'Developer (All Companies)', badge: 'Global' },
+];
+
+function UsersManagementInner() {
+  const searchParams = useSearchParams();
+  const initialTab = searchParams.get('tab') === 'companies' ? 'companies' : 'members';
+
   const {
     activeCompanyId,
     activeCompany,
@@ -40,19 +62,32 @@ export default function UsersManagementPage() {
     allowedDepartments,
     canChangeDepartment,
     activeDepartment,
+    refreshCompanies,
   } = useAppScope();
+  const { isDemo } = useAppMode();
   const toast = useToast();
-  // Master data state strictly scoped per company
-  const [users, setUsers] = useState<RBACMember[]>(() => MemberService.getMembers(activeCompanyId));
+
+  const [activeTab, setActiveTab] = useState<ActiveUsersTab>(initialTab);
+  const [users, setUsers] = useState<RBACMember[]>([]);
+  const [companyList, setCompanyList] = useState<CompanyScope[]>([]);
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (paramTab === 'companies' || paramTab === 'members') {
+      const timer = setTimeout(() => setActiveTab(paramTab), 0);
+      return () => clearTimeout(timer);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setUsers(MemberService.getMembers(activeCompanyId));
+      setCompanyList(allowedCompanies);
     }, 0);
     return () => clearTimeout(timer);
-  }, [activeCompanyId]);
+  }, [activeCompanyId, allowedCompanies]);
 
-  // Search & Filter state
+  // Members Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('Semua');
   const [selectedRole, setSelectedRole] = useState('Semua');
@@ -63,21 +98,37 @@ export default function UsersManagementPage() {
   const [modalPermSearch, setModalPermSearch] = useState('');
   const [modalPermCategory, setModalPermCategory] = useState('Semua');
 
-  // Sorting state
+  // Sorting & Pagination state
   const [sortColumn, setSortColumn] = useState<'name' | 'department' | 'roleTitle' | 'status' | null>('name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
-
-  // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  // Modal states
+  // Member Modal states
   const [viewUser, setViewUser] = useState<RBACMember | null>(null);
   const [editUser, setEditUser] = useState<RBACMember | null>(null);
   const [deleteUser, setDeleteUser] = useState<RBACMember | null>(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
 
-  // Active Action Menu interactions (3-dot dropdown hover/click & right-click context menu)
+  // Inline Quick Create Company inside Member Modal
+  const [showInlineCreateCompany, setShowInlineCreateCompany] = useState(false);
+  const [inlineCompName, setInlineCompName] = useState('');
+  const [inlineCompCode, setInlineCompCode] = useState('');
+  const [inlineCompTaxId, setInlineCompTaxId] = useState('');
+
+  // Company CRUD Tab states
+  const [companySearchQuery, setCompanySearchQuery] = useState('');
+  const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
+  const [editingCompany, setEditingCompany] = useState<CompanyScope | null>(null);
+  const [deleteCompanyTarget, setDeleteCompanyTarget] = useState<CompanyScope | null>(null);
+  const [companyFormData, setCompanyFormData] = useState({
+    name: '',
+    code: '',
+    taxId: '',
+    address: '',
+  });
+  const [companyFormErrors, setCompanyFormErrors] = useState<{ [key: string]: string }>({});
+
   const {
     activeMenu,
     closeMenu,
@@ -89,21 +140,20 @@ export default function UsersManagementPage() {
     openContextMenu,
   } = useDataTableInteractions<RBACMember>();
 
-  // Form state for Add/Edit
+  // Member Form state (with companyId & role attached directly to user)
   const [formData, setFormData] = useState({
     name: '',
     email: '',
+    companyId: '',
     department: '',
+    role: 'custom_member',
     roleTitle: '',
     status: 'Aktif' as 'Aktif' | 'Nonaktif',
     permissions: [] as string[],
   });
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
-
-  // Tooltip active ID for permission overflow
   const [hoveredPermId, setHoveredPermId] = useState<string | null>(null);
 
-  // Escape key handler for viewUser modal
   useEffect(() => {
     if (!viewUser) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -113,7 +163,12 @@ export default function UsersManagementPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [viewUser]);
 
-  // Derived options for filter dropdowns
+  const companyMap = useMemo(() => {
+    const map = new Map<string, CompanyScope>();
+    companyList.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [companyList]);
+
   const uniqueDepartments = useMemo(() => {
     const depts = new Set<string>();
     users.forEach((u) => depts.add(u.department));
@@ -152,45 +207,49 @@ export default function UsersManagementPage() {
     });
   }, [modalPermSearch, modalPermCategory]);
 
-  // Filter & Search Logic
+  const modalCompanyDepartments = useMemo(() => {
+    const targetCompId =
+      formData.companyId || (activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId);
+    return CompanyService.getDepartments(targetCompId);
+  }, [formData.companyId, activeCompanyId, allowedCompanies]);
+
+  // Filter & Search Logic (Members)
   const filteredUsers = useMemo(() => {
     return users.filter((user) => {
-      // 0. Strict Scope Isolation: Company & Department
-      if (user.companyId !== activeCompanyId) return false;
+      // 0. Strict Scope Isolation: 'all' permitted only for developer
+      if (activeCompanyId !== 'all' && user.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         if (user.department.toLowerCase() !== activeDepartment.name.toLowerCase()) {
           return false;
         }
       }
 
-      // 1. Text Search across name, email, department, roleTitle
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
+        const comp = companyMap.get(user.companyId || '');
         const matchesName = user.name.toLowerCase().includes(q);
         const matchesEmail = user.email.toLowerCase().includes(q);
         const matchesDept = user.department.toLowerCase().includes(q);
-        const matchesRole = user.roleTitle.toLowerCase().includes(q);
-        if (!matchesName && !matchesEmail && !matchesDept && !matchesRole) {
+        const matchesRole = user.roleTitle.toLowerCase().includes(q) || user.role.toLowerCase().includes(q);
+        const matchesComp =
+          Boolean(comp?.name.toLowerCase().includes(q)) || Boolean(comp?.code.toLowerCase().includes(q));
+        if (!matchesName && !matchesEmail && !matchesDept && !matchesRole && !matchesComp) {
           return false;
         }
       }
 
-      // 2. Department filter
       if (selectedDept !== 'Semua' && user.department !== selectedDept) {
         return false;
       }
 
-      // 3. Role filter
       if (selectedRole !== 'Semua' && user.roleTitle !== selectedRole) {
         return false;
       }
 
-      // 4. Status filter
       if (selectedStatus !== 'Semua' && user.status !== selectedStatus) {
         return false;
       }
 
-      // 5. Multi-select Hak Akses (user must have at least one of the selected, or all)
       if (selectedPermissions.length > 0) {
         const hasPermissions = selectedPermissions.every((permKey) => user.permissions.includes(permKey));
         if (!hasPermissions) return false;
@@ -198,9 +257,18 @@ export default function UsersManagementPage() {
 
       return true;
     });
-  }, [users, searchQuery, selectedDept, selectedRole, selectedStatus, selectedPermissions, activeCompanyId, activeDepartment]);
+  }, [
+    users,
+    searchQuery,
+    selectedDept,
+    selectedRole,
+    selectedStatus,
+    selectedPermissions,
+    activeCompanyId,
+    activeDepartment,
+    companyMap,
+  ]);
 
-  // Sorting Logic
   const sortedUsers = useMemo(() => {
     if (!sortColumn) return filteredUsers;
     const sorted = [...filteredUsers].sort((a, b) => {
@@ -213,19 +281,17 @@ export default function UsersManagementPage() {
     return sorted;
   }, [filteredUsers, sortColumn, sortDirection]);
 
-  // Pagination Logic
   const totalItems = sortedUsers.length;
   const paginatedUsers = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
     return sortedUsers.slice(start, start + pageSize);
   }, [sortedUsers, currentPage, pageSize]);
 
-  // Reset page when filter/search/sort/scope changes
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, selectedDept, selectedRole, selectedStatus, selectedPermissions, activeCompanyId, activeDepartment, pageSize]);
 
-  // Sort handler
   const handleSort = (column: 'name' | 'department' | 'roleTitle' | 'status') => {
     if (sortColumn === column) {
       if (sortDirection === 'asc') {
@@ -240,13 +306,13 @@ export default function UsersManagementPage() {
     }
   };
 
-  // Reset all filters
   const handleResetFilters = () => {
     setSearchQuery('');
     setSelectedDept('Semua');
     setSelectedRole('Semua');
     setSelectedStatus('Semua');
     setSelectedPermissions([]);
+    if (canChangeCompany) setActiveCompanyId('all');
     setCurrentPage(1);
     toast.info('Filter berhasil direset ke pengaturan awal.', { title: 'Filter Direset' });
   };
@@ -256,9 +322,10 @@ export default function UsersManagementPage() {
     selectedDept !== 'Semua' ||
     selectedRole !== 'Semua' ||
     selectedStatus !== 'Semua' ||
-    selectedPermissions.length > 0;
+    selectedPermissions.length > 0 ||
+    (canChangeCompany && activeCompanyId !== 'all');
 
-  // Form Validation
+  // ==================== MEMBER CRUD HANDLERS ====================
   const validateForm = () => {
     const errors: { [key: string]: string } = {};
     if (!formData.name.trim()) errors.name = 'Nama lengkap wajib diisi';
@@ -267,6 +334,7 @@ export default function UsersManagementPage() {
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
       errors.email = 'Format email tidak valid (contoh: nama@perusahaan.co.id)';
     }
+    if (!formData.companyId) errors.companyId = 'Perusahaan wajib dipilih';
     if (!formData.department.trim()) errors.department = 'Departemen wajib dipilih / diisi';
     if (!formData.roleTitle.trim()) errors.roleTitle = 'Peran sistem wajib diisi';
     if (formData.permissions.length === 0) errors.permissions = 'Pilih minimal 1 hak akses';
@@ -275,39 +343,107 @@ export default function UsersManagementPage() {
     return Object.keys(errors).length === 0;
   };
 
-  // Open Add Modal
   const openAddModal = () => {
+    const defaultCompId =
+      activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId;
+    const defaultDepts = CompanyService.getDepartments(defaultCompId);
     setFormData({
       name: '',
       email: '',
-      department: uniqueDepartments[0] || 'Enterprise IT & Security',
-      roleTitle: uniqueRoles[0] || '',
+      companyId: defaultCompId,
+      department: defaultDepts[0]?.name || uniqueDepartments[0] || 'Enterprise IT & Security',
+      role: 'custom_member',
+      roleTitle: uniqueRoles[0] || 'Finance & Tax Supervisor',
       status: 'Aktif',
       permissions: ['view_dashboard'],
     });
     setFormErrors({});
+    setShowInlineCreateCompany(false);
+    setInlineCompName('');
+    setInlineCompCode('');
+    setInlineCompTaxId('');
     setModalPermSearch('');
     setModalPermCategory('Semua');
     setIsAddOpen(true);
   };
 
-  // Open Edit Modal
   const openEditModal = (user: RBACMember) => {
     setEditUser(user);
     setFormData({
       name: user.name,
       email: user.email,
+      companyId:
+        user.companyId ||
+        (activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId),
       department: user.department,
+      role: user.role || 'custom_member',
       roleTitle: user.roleTitle,
       status: user.status,
       permissions: [...user.permissions],
     });
     setFormErrors({});
+    setShowInlineCreateCompany(false);
     setModalPermSearch('');
     setModalPermCategory('Semua');
   };
 
-  // Submit Add
+  const handleQuickCreateCompanyForUser = () => {
+    const res = CompanyService.createCompany({
+      name: inlineCompName,
+      code: inlineCompCode,
+      taxId: inlineCompTaxId,
+    });
+    if (!res.success || !res.company) {
+      toast.error(res.error || 'Gagal menambahkan perusahaan baru.', {
+        title: 'Validasi Company Gagal',
+      });
+      return;
+    }
+
+    refreshCompanies();
+    const newDepts = CompanyService.getDepartments(res.company.id);
+    setFormData((prev) => ({
+      ...prev,
+      companyId: res.company!.id,
+      department: newDepts[0]?.name || prev.department,
+    }));
+    setInlineCompName('');
+    setInlineCompCode('');
+    setInlineCompTaxId('');
+    setShowInlineCreateCompany(false);
+    toast.success(`Perusahaan "${res.company.name}" dibuat dan langsung ditugaskan ke user.`, {
+      title: 'Company Baru Dibuat',
+    });
+  };
+
+  const handleRolePresetChange = (nextRole: string) => {
+    if (nextRole === 'developer') {
+      setFormData((prev) => ({
+        ...prev,
+        role: 'developer',
+        roleTitle: 'Platform Multi-Company Developer',
+        permissions: Array.from(
+          new Set([
+            ...prev.permissions,
+            'all',
+            'admin',
+            'manage_companies',
+            'manage_users',
+            'system_config',
+            'view_all_documents',
+          ])
+        ),
+      }));
+      return;
+    }
+    const presetLabel = ROLE_OPTIONS.find((r) => r.value === nextRole)?.label;
+    setFormData((prev) => ({
+      ...prev,
+      role: nextRole,
+      roleTitle: prev.roleTitle || presetLabel || prev.roleTitle,
+    }));
+  };
+
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateForm()) {
@@ -317,12 +453,18 @@ export default function UsersManagementPage() {
       return;
     }
 
+    const assignedCompanyId = canChangeCompany
+      ? formData.companyId
+      : activeCompanyId === 'all'
+      ? allowedCompanies[0]?.id || 'comp-01'
+      : activeCompanyId;
+
     const res = MemberService.createMember({
       name: formData.name.trim(),
       email: formData.email.trim().toLowerCase(),
       department: formData.department.trim(),
-      companyId: activeCompanyId,
-      role: 'custom_member',
+      companyId: assignedCompanyId,
+      role: formData.role || 'custom_member',
       roleTitle: formData.roleTitle.trim(),
       status: formData.status,
       permissions: formData.permissions,
@@ -335,12 +477,13 @@ export default function UsersManagementPage() {
 
     setUsers(MemberService.getMembers(activeCompanyId));
     setIsAddOpen(false);
-    toast.success(`Anggota "${formData.name.trim()}" berhasil ditambahkan ke tim RBAC ${activeCompany?.code || ''}!`, {
-      title: 'Anggota Ditambahkan',
-    });
+    const assignedCompObj = CompanyService.getCompanyById(assignedCompanyId);
+    toast.success(
+      `Anggota "${formData.name.trim()}" berhasil ditambahkan ke ${assignedCompObj?.code || assignedCompanyId}!`,
+      { title: 'Anggota Ditambahkan' }
+    );
   };
 
-  // Submit Edit
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editUser) return;
@@ -356,7 +499,9 @@ export default function UsersManagementPage() {
       {
         name: formData.name.trim(),
         email: formData.email.trim().toLowerCase(),
+        companyId: canChangeCompany ? formData.companyId : editUser.companyId,
         department: formData.department.trim(),
+        role: formData.role || editUser.role,
         roleTitle: formData.roleTitle.trim(),
         status: formData.status,
         permissions: formData.permissions,
@@ -377,7 +522,6 @@ export default function UsersManagementPage() {
     });
   };
 
-  // Delete User
   const handleDeleteConfirm = () => {
     if (!deleteUser) return;
     const res = MemberService.deleteMember(deleteUser.id, undefined, activeCompanyId);
@@ -392,7 +536,6 @@ export default function UsersManagementPage() {
     setDeleteUser(null);
   };
 
-  // Toggle User Status (Aktif <-> Nonaktif)
   const handleToggleStatus = (targetUser: RBACMember) => {
     const res = MemberService.toggleStatus(targetUser.id, undefined, activeCompanyId);
     if (!res.success) {
@@ -406,18 +549,152 @@ export default function UsersManagementPage() {
     });
   };
 
-  // Export CSV
+  // ==================== COMPANY CRUD HANDLERS (TAB 2) ====================
+  const canCreateOrDeleteCompany = canChangeCompany || isDemo;
+
+  const companyMetrics = useMemo(() => {
+    const memberCounts = new Map<string, number>();
+    const docCounts = new Map<string, number>();
+    const _syncCount = companyList.length + users.length;
+    const scopedMembers = MemberService.getMembers(canChangeCompany ? 'all' : activeCompanyId);
+    const scopedDocs = DocumentService.getDocuments(canChangeCompany ? 'all' : activeCompanyId);
+
+    if (_syncCount >= 0) {
+      scopedMembers.forEach((m) => {
+        const cId = m.companyId || 'comp-01';
+        memberCounts.set(cId, (memberCounts.get(cId) || 0) + 1);
+      });
+      scopedDocs.forEach((d) => {
+        const cId = d.companyId || 'comp-01';
+        docCounts.set(cId, (docCounts.get(cId) || 0) + 1);
+      });
+    }
+    return { memberCounts, docCounts };
+  }, [canChangeCompany, activeCompanyId, companyList.length, users.length]);
+
+  const filteredCompanies = useMemo(() => {
+    const q = companySearchQuery.trim().toLowerCase();
+    if (!q) return companyList;
+    return companyList.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        c.taxId.toLowerCase().includes(q) ||
+        (c.address || '').toLowerCase().includes(q)
+    );
+  }, [companyList, companySearchQuery]);
+
+  const openAddCompanyModal = () => {
+    setEditingCompany(null);
+    setCompanyFormData({ name: '', code: '', taxId: '', address: '' });
+    setCompanyFormErrors({});
+    setIsCompanyModalOpen(true);
+  };
+
+  const openEditCompanyModal = (company: CompanyScope) => {
+    setEditingCompany(company);
+    setCompanyFormData({
+      name: company.name,
+      code: company.code,
+      taxId: company.taxId,
+      address: company.address || '',
+    });
+    setCompanyFormErrors({});
+    setIsCompanyModalOpen(true);
+  };
+
+  const validateCompanyForm = () => {
+    const errors: { [key: string]: string } = {};
+    if (!companyFormData.name.trim() || companyFormData.name.trim().length < 3) {
+      errors.name = 'Nama perusahaan minimal 3 karakter';
+    }
+    if (!companyFormData.code.trim() || companyFormData.code.trim().length < 2) {
+      errors.code = 'Kode tenant minimal 2 karakter (cth: NTC-HQ)';
+    }
+    if (!companyFormData.taxId.trim() || companyFormData.taxId.trim().length < 10) {
+      errors.taxId = 'NPWP perusahaan minimal 10 karakter';
+    }
+    setCompanyFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleCompanyFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateCompanyForm()) {
+      toast.error('Harap lengkapi data perusahaan dengan benar.', {
+        title: 'Validasi Company Gagal',
+      });
+      return;
+    }
+
+    if (editingCompany) {
+      const res = CompanyService.updateCompany(editingCompany.id, {
+        name: companyFormData.name.trim(),
+        code: companyFormData.code.trim().toUpperCase(),
+        taxId: companyFormData.taxId.trim(),
+        address: companyFormData.address.trim(),
+      });
+      if (!res.success) {
+        toast.error(res.error || 'Gagal memperbarui perusahaan.', { title: 'Pembaruan Gagal' });
+        return;
+      }
+      refreshCompanies();
+      toast.success(`Perusahaan "${companyFormData.name.trim()}" berhasil diperbarui!`, {
+        title: 'Company Diperbarui',
+      });
+    } else {
+      const res = CompanyService.createCompany({
+        name: companyFormData.name.trim(),
+        code: companyFormData.code.trim(),
+        taxId: companyFormData.taxId.trim(),
+        address: companyFormData.address.trim(),
+      });
+      if (!res.success || !res.company) {
+        toast.error(res.error || 'Gagal menambahkan perusahaan.', { title: 'Tambah Company Gagal' });
+        return;
+      }
+      refreshCompanies();
+      toast.success(`Perusahaan "${res.company.name}" (${res.company.code}) berhasil ditambahkan!`, {
+        title: 'Company Ditambahkan',
+      });
+    }
+
+    setIsCompanyModalOpen(false);
+    setEditingCompany(null);
+  };
+
+  const handleDeleteCompanyConfirm = () => {
+    if (!deleteCompanyTarget) return;
+    const res = CompanyService.deleteCompany(deleteCompanyTarget.id);
+    if (!res.success) {
+      toast.error(res.error || 'Gagal menghapus perusahaan.', { title: 'Penghapusan Gagal' });
+      return;
+    }
+
+    if (activeCompanyId === deleteCompanyTarget.id && canChangeCompany) {
+      setActiveCompanyId('all');
+    }
+    refreshCompanies();
+    setUsers(MemberService.getMembers(canChangeCompany ? 'all' : activeCompanyId));
+    toast.success(`Perusahaan "${deleteCompanyTarget.name}" dan data terisolasinya berhasil dihapus.`, {
+      title: 'Company Dihapus',
+    });
+    setDeleteCompanyTarget(null);
+  };
+
+  // Export CSV / Excel (Members)
   const handleExportCSV = () => {
     const dataToExport = sortedUsers;
     if (dataToExport.length === 0) {
       toast.error('Tidak ada data anggota untuk diekspor.', { title: 'Ekspor Gagal' });
       return;
     }
-    const headers = ['ID', 'Nama Lengkap', 'Email', 'Departemen', 'Peran Sistem', 'Status', 'Hak Akses', 'Tanggal Dibuat'];
+    const headers = ['ID', 'Nama Lengkap', 'Email', 'Perusahaan', 'Departemen', 'Peran Sistem', 'Status', 'Hak Akses', 'Tanggal Dibuat'];
     const rows = dataToExport.map((u) => [
       `"${u.id}"`,
       `"${u.name.replace(/"/g, '""')}"`,
       `"${u.email}"`,
+      `"${(companyMap.get(u.companyId || '')?.name || u.companyId || '').replace(/"/g, '""')}"`,
       `"${u.department.replace(/"/g, '""')}"`,
       `"${u.roleTitle.replace(/"/g, '""')}"`,
       `"${u.status}"`,
@@ -440,7 +717,6 @@ export default function UsersManagementPage() {
     });
   };
 
-  // Export Excel (.xls HTML table readable natively by Excel)
   const handleExportExcel = () => {
     const dataToExport = sortedUsers;
     if (dataToExport.length === 0) {
@@ -457,6 +733,7 @@ export default function UsersManagementPage() {
               <th>ID</th>
               <th>Nama Lengkap</th>
               <th>Email</th>
+              <th>Perusahaan</th>
               <th>Departemen</th>
               <th>Peran Sistem</th>
               <th>Status</th>
@@ -466,12 +743,13 @@ export default function UsersManagementPage() {
           </thead>
           <tbody>
             ${dataToExport
-        .map(
-          (u) => `
+              .map(
+                (u) => `
               <tr>
                 <td>${u.id}</td>
                 <td>${u.name}</td>
                 <td>${u.email}</td>
+                <td>${companyMap.get(u.companyId || '')?.name || u.companyId || ''}</td>
                 <td>${u.department}</td>
                 <td>${u.roleTitle}</td>
                 <td>${u.status}</td>
@@ -479,8 +757,8 @@ export default function UsersManagementPage() {
                 <td>${u.createdAt}</td>
               </tr>
             `
-        )
-        .join('')}
+              )
+              .join('')}
           </tbody>
         </table>
       </body>
@@ -501,7 +779,6 @@ export default function UsersManagementPage() {
     });
   };
 
-  // Filter configurations for DataTableToolbar
   const filterConfigs: FilterConfig[] = [
     ...(canChangeCompany
       ? [
@@ -581,238 +858,435 @@ export default function UsersManagementPage() {
   return (
     <div className="flex-1 flex flex-col font-sans">
       <Topbar
-        title="Pengguna, Peran & Hak Akses Tim"
-        subtitle="Kelola izin verifikasi dokumen, tingkat approval keuangan, dan akun auditor eksternal"
+        title="Pengguna, Peran & Manajemen Perusahaan"
+        subtitle="Kelola anggota tim RBAC, penetapan scope perusahaan, dan CRUD perusahaan tenant"
       />
 
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 sm:py-8 space-y-6 min-w-0">
         <PageHeader
-          title="Pengguna, Peran & Hak Akses Tim"
-          subtitle="Kelola izin verifikasi dokumen, tingkat approval keuangan, dan akun auditor eksternal."
-          badge={{ label: `${users.length} Akun Terdaftar`, variant: 'indigo' }}
+          title="Tim, Hak Akses & Manajemen Perusahaan"
+          subtitle="Kelola anggota tim, penugasan company per user, peran Developer lintas company, serta CRUD Perusahaan."
+          badge={{
+            label:
+              activeTab === 'members'
+                ? `${users.length} Akun Terdaftar`
+                : `${companyList.length} Perusahaan Aktif`,
+            variant: 'indigo',
+          }}
           actions={
-            <div className="flex items-center gap-3">
-              <DataTableExport
-                options={{
-                  onExportCSV: handleExportCSV,
-                  onExportExcel: handleExportExcel,
-                  disabled: sortedUsers.length === 0,
-                }}
-              />
-              <button
-                onClick={openAddModal}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
-              >
-                <PlusIcon className="w-4 h-4" />
-                <span>Tambah Anggota Baru</span>
-              </button>
-            </div>
+            activeTab === 'members' ? (
+              <div className="flex items-center gap-3">
+                <DataTableExport
+                  options={{
+                    onExportCSV: handleExportCSV,
+                    onExportExcel: handleExportExcel,
+                    disabled: sortedUsers.length === 0,
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  <span>Tambah Anggota Baru</span>
+                </button>
+              </div>
+            ) : (
+              canCreateOrDeleteCompany && (
+                <button
+                  type="button"
+                  onClick={openAddCompanyModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-semibold rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  <span>Tambah Perusahaan Baru</span>
+                </button>
+              )
+            )
           }
         />
 
-        {/* Global Reusable DataTableToolbar */}
-        <DataTableToolbar
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder="Cari nama, email, departemen, atau role..."
-          filters={filterConfigs}
-          totalFiltered={filteredUsers.length}
-          totalUnfiltered={users.length}
-          entityName="anggota"
-          isFilterActive={isFilterActive}
-          onResetFilters={handleResetFilters}
-        />
+        {/* Dual Navigation Tabs: Page 1 (Anggota & Hak Akses) & Page 2 (Manajemen Perusahaan / CRUD Company) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-1" role="tablist" aria-label="Sub-halaman Tim dan Perusahaan">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'members'}
+              onClick={() => setActiveTab('members')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'members'
+                  ? 'border-[#4F46E5] text-[#4F46E5]'
+                  : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              <UsersIcon className="w-4 h-4" />
+              <span>Anggota &amp; Hak Akses</span>
+              <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-slate-100 text-slate-700 font-bold">
+                {users.length}
+              </span>
+            </button>
 
-        {/* RBAC Table Card */}
-        <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#FAFAFF] text-[11px] font-bold text-[#64748B] uppercase tracking-wider select-none">
-                  {/* Column 1: Nama Anggota */}
-                  <th
-                    className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
-                    onClick={() => handleSort('name')}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span>Nama Anggota</span>
-                      <ArrowUpDownIcon
-                        className={`w-3.5 h-3.5 ${sortColumn === 'name' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
-                      />
-                    </div>
-                  </th>
-
-                  {/* Column 2: Departemen */}
-                  <th
-                    className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
-                    onClick={() => handleSort('department')}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span>Departemen</span>
-                      <ArrowUpDownIcon
-                        className={`w-3.5 h-3.5 ${sortColumn === 'department' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
-                      />
-                    </div>
-                  </th>
-
-                  {/* Column 3: Peran Sistem */}
-                  <th
-                    className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
-                    onClick={() => handleSort('roleTitle')}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span>Peran Sistem</span>
-                      <ArrowUpDownIcon
-                        className={`w-3.5 h-3.5 ${sortColumn === 'roleTitle' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
-                      />
-                    </div>
-                  </th>
-
-                  {/* Column 4: Hak Akses Kunci */}
-                  <th className="py-3 px-5">Hak Akses Kunci</th>
-
-                  {/* Column 5: Status */}
-                  <th
-                    className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
-                    onClick={() => handleSort('status')}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span>Status</span>
-                      <ArrowUpDownIcon
-                        className={`w-3.5 h-3.5 ${sortColumn === 'status' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
-                      />
-                    </div>
-                  </th>
-
-                  {/* Column 6: Aksi */}
-                  <th className="py-3 px-5 text-right">Aksi</th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-[#E2E8F0] text-xs text-[#334155]">
-                {paginatedUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="p-0">
-                      <DataTableEmptyState
-                        title="Tidak ada anggota yang cocok"
-                        description="Coba sesuaikan kata kunci pencarian atau reset filter untuk menampilkan kembali data anggota tim."
-                        isFilterActive={isFilterActive}
-                        onResetFilters={handleResetFilters}
-                      />
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedUsers.map((user) => (
-                    <DataTableRow
-                      key={user.id}
-                      row={user}
-                      onRowDoubleClick={(u) => setViewUser(u)}
-                      onRowContextMenu={(u, e) => openContextMenu(u, e, 'Aksi Anggota')}
-                    >
-                      {/* 1. Nama Anggota */}
-                      <td className="py-3.5 px-5">
-                        <div className="font-bold text-[#0F172A]">{user.name}</div>
-                        <div className="text-[11px] text-[#64748B]">{user.email}</div>
-                      </td>
-
-                      {/* 2. Departemen */}
-                      <td className="py-3.5 px-5 font-medium text-[#475569]">
-                        {user.department}
-                      </td>
-
-                      {/* 3. Peran Sistem */}
-                      <td className="py-3.5 px-5">
-                        <span className="font-bold text-[#4F46E5] bg-[#EEF2FF] px-2 py-0.5 rounded text-[11px]">
-                          {user.roleTitle}
-                        </span>
-                      </td>
-
-                      {/* 4. Hak Akses Kunci with Tooltip */}
-                      <td className="py-3.5 px-5 text-[11px] text-[#64748B] relative">
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <span>
-                            {user.permissions
-                              .slice(0, 3)
-                              .map((p) => permMap.get(p) || p)
-                              .join(', ')}
-                          </span>
-                          {user.permissions.length > 3 && (
-                            <div className="relative inline-block">
-                              <span
-                                onMouseEnter={() => setHoveredPermId(user.id)}
-                                onMouseLeave={() => setHoveredPermId(null)}
-                                className="cursor-pointer text-[10px] font-bold text-[#4F46E5] bg-[#EEF2FF] px-1.5 py-0.5 rounded hover:bg-indigo-100"
-                              >
-                                +{user.permissions.length - 3} lainnya
-                              </span>
-
-                              {/* Tooltip Content */}
-                              {hoveredPermId === user.id && (
-                                <div className="absolute left-0 bottom-full mb-1 w-64 p-2.5 bg-white text-[#0F172A] border border-[#CBD5E1] rounded-lg shadow-xl text-[10px] z-30 pointer-events-none">
-                                  <div className="font-bold text-[#475569] pb-1 border-b border-[#E2E8F0] mb-1.5">
-                                    Seluruh Hak Akses:
-                                  </div>
-                                  <div className="flex flex-wrap gap-1">
-                                    {user.permissions.map((p) => (
-                                      <span key={p} className="bg-[#F1F5F9] text-[#1E293B] border border-[#E2E8F0] font-medium px-1.5 py-0.5 rounded">
-                                        {permMap.get(p) || p}
-                                      </span>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 5. Status */}
-                      <td className="py-3.5 px-5">
-                        {user.status === 'Aktif' ? (
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            <span>AKTIF</span>
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-                            <span>NONAKTIF</span>
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 6. Aksi Column with 3-Dot Ellipsis */}
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="flex items-center justify-end">
-                          <button
-                            type="button"
-                            onClick={(e) => openDropdownMenu(user, e, 'Aksi Anggota')}
-                            onMouseEnter={(e) => handleButtonMouseEnter(user, e, 'Aksi Anggota')}
-                            onMouseLeave={handleButtonMouseLeave}
-                            title="Aksi Anggota"
-                            className="p-1.5 rounded-lg border border-transparent hover:border-[#CBD5E1] text-slate-500 hover:text-[#4F46E5] hover:bg-[#EEF2FF] focus:outline-none focus:ring-1 focus:ring-[#4F46E5] transition-all"
-                          >
-                            <MoreHorizontalIcon className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </DataTableRow>
-                  ))
-                )}
-              </tbody>
-            </table>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'companies'}
+              onClick={() => setActiveTab('companies')}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'companies'
+                  ? 'border-[#4F46E5] text-[#4F46E5]'
+                  : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+              }`}
+            >
+              <BuildingIcon className="w-4 h-4" />
+              <span>Manajemen Perusahaan (Company)</span>
+              <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-50 text-[#4F46E5] font-bold">
+                {companyList.length}
+              </span>
+            </button>
           </div>
 
-          {/* Reusable DataTablePagination Controls */}
-          <DataTablePagination
-            currentPage={currentPage}
-            pageSize={pageSize}
-            totalItems={totalItems}
-            pageSizeOptions={[5, 10, 20, 50, 100]}
-            onPageChange={setCurrentPage}
-            onPageSizeChange={setPageSize}
-          />
+          {canChangeCompany && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 mb-1 rounded-full bg-purple-50 border border-purple-200 text-[11px] font-bold text-purple-700">
+              <span>Mode Developer: Akses Multi-Company &amp; CRUD Penuh Aktif</span>
+            </span>
+          )}
         </div>
+
+        {activeTab === 'members' ? (
+          <>
+            <DataTableToolbar
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchPlaceholder="Cari nama, email, company, departemen, atau role..."
+              filters={filterConfigs}
+              totalFiltered={filteredUsers.length}
+              totalUnfiltered={users.length}
+              entityName="anggota"
+              isFilterActive={isFilterActive}
+              onResetFilters={handleResetFilters}
+            />
+
+            <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] bg-[#FAFAFF] text-[11px] font-bold text-[#64748B] uppercase tracking-wider select-none">
+                      <th
+                        className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
+                        onClick={() => handleSort('name')}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span>Nama Anggota</span>
+                          <ArrowUpDownIcon
+                            className={`w-3.5 h-3.5 ${sortColumn === 'name' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
+                          />
+                        </div>
+                      </th>
+                      <th className="py-3 px-5">Perusahaan (Company)</th>
+                      <th
+                        className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
+                        onClick={() => handleSort('department')}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span>Departemen</span>
+                          <ArrowUpDownIcon
+                            className={`w-3.5 h-3.5 ${sortColumn === 'department' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
+                          />
+                        </div>
+                      </th>
+                      <th
+                        className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
+                        onClick={() => handleSort('roleTitle')}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span>Peran Sistem</span>
+                          <ArrowUpDownIcon
+                            className={`w-3.5 h-3.5 ${sortColumn === 'roleTitle' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
+                          />
+                        </div>
+                      </th>
+                      <th className="py-3 px-5">Hak Akses Kunci</th>
+                      <th
+                        className="py-3 px-5 cursor-pointer hover:bg-slate-100/60 transition-colors"
+                        onClick={() => handleSort('status')}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span>Status</span>
+                          <ArrowUpDownIcon
+                            className={`w-3.5 h-3.5 ${sortColumn === 'status' ? 'text-[#4F46E5]' : 'text-slate-400'}`}
+                          />
+                        </div>
+                      </th>
+                      <th className="py-3 px-5 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-[#E2E8F0] text-xs text-[#334155]">
+                    {paginatedUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="p-0">
+                          <DataTableEmptyState
+                            title="Tidak ada anggota yang cocok"
+                            description="Coba sesuaikan kata kunci pencarian atau reset filter untuk menampilkan kembali data anggota tim."
+                            isFilterActive={isFilterActive}
+                            onResetFilters={handleResetFilters}
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      paginatedUsers.map((user) => {
+                        const memberComp = companyMap.get(user.companyId || '');
+                        const isDevMember = user.role === 'developer';
+                        return (
+                          <DataTableRow
+                            key={user.id}
+                            row={user}
+                            onRowDoubleClick={(u) => setViewUser(u)}
+                            onRowContextMenu={(u, e) => openContextMenu(u, e, 'Aksi Anggota')}
+                          >
+                            <td className="py-3.5 px-5">
+                              <div className="font-bold text-[#0F172A]">{user.name}</div>
+                              <div className="text-[11px] text-[#64748B]">{user.email}</div>
+                            </td>
+
+                            <td className="py-3.5 px-5">
+                              {isDevMember ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded">
+                                  ALL COMPANIES (DEV)
+                                </span>
+                              ) : (
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="text-[10px] font-extrabold text-[#4F46E5] bg-[#EEF2FF] px-1.5 py-0.5 rounded w-fit">
+                                    {memberComp?.code || user.companyId || 'NTC-HQ'}
+                                  </span>
+                                  <span className="text-[11px] text-[#475569] truncate max-w-[180px]" title={memberComp?.name}>
+                                    {memberComp?.name || 'Perusahaan Terdaftar'}
+                                  </span>
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-5 font-medium text-[#475569]">
+                              {user.department}
+                            </td>
+
+                            <td className="py-3.5 px-5">
+                              <span
+                                className={`font-bold px-2 py-0.5 rounded text-[11px] ${
+                                  isDevMember
+                                    ? 'bg-purple-100 text-purple-800'
+                                    : 'text-[#4F46E5] bg-[#EEF2FF]'
+                                }`}
+                              >
+                                {user.roleTitle}
+                              </span>
+                            </td>
+
+                            <td className="py-3.5 px-5 text-[11px] text-[#64748B] relative">
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span>
+                                  {user.permissions
+                                    .slice(0, 3)
+                                    .map((p) => permMap.get(p) || p)
+                                    .join(', ')}
+                                </span>
+                                {user.permissions.length > 3 && (
+                                  <div className="relative inline-block">
+                                    <span
+                                      onMouseEnter={() => setHoveredPermId(user.id)}
+                                      onMouseLeave={() => setHoveredPermId(null)}
+                                      className="cursor-pointer text-[10px] font-bold text-[#4F46E5] bg-[#EEF2FF] px-1.5 py-0.5 rounded hover:bg-indigo-100"
+                                    >
+                                      +{user.permissions.length - 3} lainnya
+                                    </span>
+
+                                    {hoveredPermId === user.id && (
+                                      <div className="absolute left-0 bottom-full mb-1 w-64 p-2.5 bg-white text-[#0F172A] border border-[#CBD5E1] rounded-lg shadow-xl text-[10px] z-30 pointer-events-none">
+                                        <div className="font-bold text-[#475569] pb-1 border-b border-[#E2E8F0] mb-1.5">
+                                          Seluruh Hak Akses:
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                          {user.permissions.map((p) => (
+                                            <span key={p} className="bg-[#F1F5F9] text-[#1E293B] border border-[#E2E8F0] font-medium px-1.5 py-0.5 rounded">
+                                              {permMap.get(p) || p}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-5">
+                              {user.status === 'Aktif' ? (
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                  <span>AKTIF</span>
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                  <span>NONAKTIF</span>
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-5 text-right">
+                              <div className="flex items-center justify-end">
+                                <button
+                                  type="button"
+                                  onClick={(e) => openDropdownMenu(user, e, 'Aksi Anggota')}
+                                  onMouseEnter={(e) => handleButtonMouseEnter(user, e, 'Aksi Anggota')}
+                                  onMouseLeave={handleButtonMouseLeave}
+                                  title="Aksi Anggota"
+                                  className="p-1.5 rounded-lg border border-transparent hover:border-[#CBD5E1] text-slate-500 hover:text-[#4F46E5] hover:bg-[#EEF2FF] focus:outline-none focus:ring-1 focus:ring-[#4F46E5] transition-all cursor-pointer"
+                                >
+                                  <MoreHorizontalIcon className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </DataTableRow>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <DataTablePagination
+                currentPage={currentPage}
+                pageSize={pageSize}
+                totalItems={totalItems}
+                pageSizeOptions={[5, 10, 20, 50, 100]}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={setPageSize}
+              />
+            </div>
+          </>
+        ) : (
+          /* ==================== TAB 2: MANAJEMEN PERUSAHAAN (CRUD COMPANY) ==================== */
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-[#E2E8F0] bg-white">
+              <div className="relative flex-1 max-w-md">
+                <SearchIcon className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={companySearchQuery}
+                  onChange={(e) => setCompanySearchQuery(e.target.value)}
+                  placeholder="Cari nama perusahaan, kode tenant, NPWP, atau alamat..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#4F46E5]"
+                />
+              </div>
+
+              <div className="text-xs text-[#64748B]">
+                Menampilkan <strong className="text-[#0F172A]">{filteredCompanies.length}</strong> perusahaan
+                {!canChangeCompany && ' (hanya perusahaan Anda — isolasi tenant aktif)'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8F0] bg-white shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E2E8F0] bg-[#FAFAFF] text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
+                      <th className="py-3 px-5">Perusahaan</th>
+                      <th className="py-3 px-5">Kode Tenant</th>
+                      <th className="py-3 px-5">NPWP</th>
+                      <th className="py-3 px-5">Anggota &amp; Dokumen</th>
+                      <th className="py-3 px-5 text-right">Aksi CRUD</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] text-xs text-[#334155]">
+                    {filteredCompanies.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-xs text-[#64748B]">
+                          Tidak ada perusahaan yang cocok dengan pencarian.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCompanies.map((comp) => {
+                        const memberTotal = companyMetrics.memberCounts.get(comp.id) || 0;
+                        const docTotal = companyMetrics.docCounts.get(comp.id) || 0;
+                        const isActiveFilter = activeCompanyId === comp.id;
+
+                        return (
+                          <tr key={comp.id} className="hover:bg-[#FAFAFF] transition-colors">
+                            <td className="py-3.5 px-5">
+                              <div className="font-bold text-[#0F172A]">{comp.name}</div>
+                              <div className="text-[11px] text-[#64748B]">
+                                {comp.address || 'Alamat belum diatur'}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-5">
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200">
+                                {comp.code}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-5 font-mono text-[11px] text-[#475569]">
+                              {comp.taxId}
+                            </td>
+                            <td className="py-3.5 px-5">
+                              <div className="flex items-center gap-2 text-[11px]">
+                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                  {memberTotal} User
+                                </span>
+                                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">
+                                  {docTotal} Dokumen
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-5 text-right">
+                              <div className="inline-flex items-center justify-end gap-2">
+                                {canChangeCompany && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveCompanyId(comp.id);
+                                      setActiveTab('members');
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md border text-[11px] font-bold transition-colors cursor-pointer ${
+                                      isActiveFilter
+                                        ? 'bg-[#EEF2FF] border-[#4F46E5] text-[#4F46E5]'
+                                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    Lihat User
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditCompanyModal(comp)}
+                                  title="Edit Perusahaan"
+                                  className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-[#4F46E5] hover:bg-[#EEF2FF] cursor-pointer"
+                                >
+                                  <PencilIcon className="w-3.5 h-3.5" />
+                                </button>
+                                {canCreateOrDeleteCompany && companyList.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteCompanyTarget(comp)}
+                                    title="Hapus Perusahaan"
+                                    className="p-1.5 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  >
+                                    <TrashIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
 
       {/* ======================================================== */}
@@ -839,10 +1313,16 @@ export default function UsersManagementPage() {
             <div className="p-3 rounded-lg bg-[#EEF2FF] border border-indigo-200 flex items-center justify-between text-xs">
               <div>
                 <span className="text-[10px] font-bold text-[#4F46E5] uppercase block">Perusahaan (Company Scope)</span>
-                <span className="font-bold text-[#0F172A]">{activeCompany?.name || viewUser.companyId}</span>
+                <span className="font-bold text-[#0F172A]">
+                  {viewUser.role === 'developer'
+                    ? 'Semua Perusahaan (Akses Multi-Company Developer)'
+                    : companyMap.get(viewUser.companyId || '')?.name || activeCompany?.name || viewUser.companyId}
+                </span>
               </div>
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-white text-[#4F46E5] border border-indigo-200">
-                {activeCompany?.code || 'TENANT'}
+                {viewUser.role === 'developer'
+                  ? 'GLOBAL'
+                  : companyMap.get(viewUser.companyId || '')?.code || activeCompany?.code || 'TENANT'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-4 text-xs">
@@ -858,10 +1338,11 @@ export default function UsersManagementPage() {
                 <span className="text-[10px] font-bold text-[#64748B] uppercase">Status Akun</span>
                 <div>
                   <span
-                    className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${viewUser.status === 'Aktif'
+                    className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      viewUser.status === 'Aktif'
                         ? 'text-emerald-700 bg-emerald-50 border border-emerald-200'
                         : 'text-slate-600 bg-slate-100 border border-slate-300'
-                      }`}
+                    }`}
                   >
                     {viewUser.status.toUpperCase()}
                   </span>
@@ -894,12 +1375,7 @@ export default function UsersManagementPage() {
             </div>
 
             <div className="pt-2 flex justify-end">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setViewUser(null)}
-              >
+              <Button type="button" variant="secondary" size="sm" onClick={() => setViewUser(null)}>
                 Tutup
               </Button>
             </div>
@@ -908,7 +1384,7 @@ export default function UsersManagementPage() {
       )}
 
       {/* ======================================================== */}
-      {/* 2. ADD & EDIT MODAL (Formulir CRUD) */}
+      {/* 2. ADD & EDIT MEMBER MODAL (Company melekat langsung ke User) */}
       {/* ======================================================== */}
       {(isAddOpen || editUser) && (
         <Modal
@@ -918,26 +1394,103 @@ export default function UsersManagementPage() {
             setEditUser(null);
           }}
           title={editUser ? `Edit Data Anggota: ${editUser.name}` : '+ Tambah Anggota Tim Baru'}
-          subtitle="Konfigurasikan informasi akun, profil penugasan, dan hak akses operasional."
+          subtitle="Konfigurasikan informasi akun, penugasan company, peran, dan hak akses operasional."
           maxWidth="xl"
         >
           <form onSubmit={editUser ? handleEditSubmit : handleAddSubmit} noValidate className="space-y-4">
-              {/* Locked Company Scope Indicator */}
+            {/* Company Attachment Section: Editable by Developer (plus inline create Company), Locked for Company Admin */}
+            {canChangeCompany ? (
+              <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-[#0F172A] inline-flex items-center gap-1.5">
+                    <BuildingIcon className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    <span>
+                      Perusahaan Penugasan (Company) <span className="text-rose-500">*</span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineCreateCompany((prev) => !prev)}
+                    className="text-[11px] font-bold text-[#4F46E5] hover:underline cursor-pointer"
+                  >
+                    {showInlineCreateCompany ? 'Tutup Form Company' : '+ Buat Company Baru'}
+                  </button>
+                </div>
+
+                <SearchableSelect
+                  size="sm"
+                  value={formData.companyId}
+                  onChange={(val) => {
+                    const nextDepts = CompanyService.getDepartments(val);
+                    setFormData((prev) => ({
+                      ...prev,
+                      companyId: val,
+                      department: nextDepts[0]?.name || prev.department,
+                    }));
+                  }}
+                  placeholder="Pilih perusahaan..."
+                  searchPlaceholder="Cari nama atau kode perusahaan..."
+                  error={formErrors.companyId}
+                  options={allowedCompanies.map((c) => ({
+                    value: c.id,
+                    label: `${c.code} · ${c.name}`,
+                    description: `NPWP: ${c.taxId}`,
+                  }))}
+                />
+
+                {showInlineCreateCompany && (
+                  <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+                    <input
+                      type="text"
+                      value={inlineCompName}
+                      onChange={(e) => setInlineCompName(e.target.value)}
+                      placeholder="Nama Perusahaan Baru (cth: PT Nusantara Raya)"
+                      className="w-full text-xs font-semibold px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A]"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={inlineCompCode}
+                        onChange={(e) => setInlineCompCode(e.target.value.toUpperCase())}
+                        placeholder="Kode (cth: NR-JKT)"
+                        className="w-full text-xs font-semibold px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] uppercase"
+                      />
+                      <input
+                        type="text"
+                        value={inlineCompTaxId}
+                        onChange={(e) => setInlineCompTaxId(e.target.value)}
+                        placeholder="NPWP (01.xxx.xxx.x-xxx.000)"
+                        className="w-full text-xs font-semibold px-3 py-1.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleQuickCreateCompanyForUser}
+                      className="w-full py-1.5 rounded-lg bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Simpan &amp; Gunakan Company Ini
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
               <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] flex items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
-                    Perusahaan Penugasan (Scope Otomatis)
+                    Perusahaan Penugasan (Scope Terisolasi)
                   </span>
                   <span className="text-xs font-bold text-[#0F172A]">
-                    {activeCompany?.name || 'Perusahaan Aktif'}
+                    {companyMap.get(formData.companyId)?.name || activeCompany?.name || 'Perusahaan Aktif'}
                   </span>
                 </div>
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 shrink-0">
-                  {activeCompany?.code || activeCompanyId}
+                  {companyMap.get(formData.companyId)?.code || activeCompany?.code || activeCompanyId}
                 </span>
               </div>
+            )}
 
-              {/* Field 1: Nama Lengkap */}
+            {/* Field 1 & 2: Nama & Email */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#0F172A] block">
                   Nama Lengkap <span className="text-rose-500">*</span>
@@ -952,7 +1505,6 @@ export default function UsersManagementPage() {
                 {formErrors.name && <p className="text-[11px] text-rose-500">{formErrors.name}</p>}
               </div>
 
-              {/* Field 2: Email Perusahaan */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#0F172A] block">
                   Email Perusahaan <span className="text-rose-500">*</span>
@@ -961,68 +1513,80 @@ export default function UsersManagementPage() {
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="nama@nusantara-tech.co.id"
+                  placeholder="nama@perusahaan.co.id"
                   className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs text-[#0F172A] focus:outline-none focus:border-[#4F46E5] focus:bg-white"
                 />
                 {formErrors.email && <p className="text-[11px] text-rose-500">{formErrors.email}</p>}
               </div>
+            </div>
 
-              {/* Field 3 & 4: Departemen & Peran Sistem */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <SearchableSelect
-                    label="Departemen"
-                    required
-                    size="sm"
-                    allowCustom
-                    customOptionPrefix="Gunakan departemen baru:"
-                    value={formData.department}
-                    onChange={(val) => setFormData({ ...formData, department: val })}
-                    placeholder="Pilih atau ketik departemen..."
-                    searchPlaceholder="Cari atau tambah departemen..."
-                    error={formErrors.department}
-                    options={Array.from(
-                      new Set([
-                        ...uniqueDepartments,
-                        ...allowedDepartments.map((d) => d.name),
-                        'Finance, AP & Tax',
-                        'Enterprise IT & Security',
-                        'Internal Audit & Compliance',
-                      ])
-                    ).map((dept) => ({ value: dept, label: dept }))}
-                  />
-                </div>
-
-                <div>
-                  <SearchableSelect
-                    label="Peran Sistem"
-                    required
-                    size="sm"
-                    allowCustom
-                    customOptionPrefix="Gunakan peran baru:"
-                    value={formData.roleTitle}
-                    onChange={(val) => setFormData({ ...formData, roleTitle: val })}
-                    placeholder="Pilih atau ketik peran..."
-                    searchPlaceholder="Cari atau tambah peran..."
-                    error={formErrors.roleTitle}
-                    options={Array.from(
-                      new Set([
-                        ...uniqueRoles,
-                        'Finance & Tax Supervisor',
-                        'Document Specialist',
-                        'Compliance Auditor',
-                        'Super Admin / CISO',
-                        'Senior AP Specialist',
-                      ])
-                    ).map((role) => ({ value: role, label: role }))}
-                  />
-                </div>
+            {/* Level Role & Departemen */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#0F172A] block">
+                  Tipe Role Akun <span className="text-rose-500">*</span>
+                </label>
+                <Select<string>
+                  size="sm"
+                  value={formData.role}
+                  onChange={handleRolePresetChange}
+                  options={ROLE_OPTIONS.filter((opt) => canChangeCompany || opt.value !== 'developer')}
+                />
               </div>
 
-              {/* Field 5: Status */}
+              <div>
+                <SearchableSelect
+                  label="Departemen"
+                  required
+                  size="sm"
+                  allowCustom
+                  customOptionPrefix="Gunakan departemen baru:"
+                  value={formData.department}
+                  onChange={(val) => setFormData({ ...formData, department: val })}
+                  placeholder="Pilih atau ketik departemen..."
+                  searchPlaceholder="Cari atau tambah departemen..."
+                  error={formErrors.department}
+                  options={Array.from(
+                    new Set([
+                      ...modalCompanyDepartments.map((d) => d.name),
+                      ...uniqueDepartments,
+                      'Finance, AP & Tax',
+                      'Enterprise IT & Security',
+                    ])
+                  ).map((dept) => ({ value: dept, label: dept }))}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <SearchableSelect
+                  label="Jabatan / Peran Sistem"
+                  required
+                  size="sm"
+                  allowCustom
+                  customOptionPrefix="Gunakan peran baru:"
+                  value={formData.roleTitle}
+                  onChange={(val) => setFormData({ ...formData, roleTitle: val })}
+                  placeholder="Pilih atau ketik peran..."
+                  searchPlaceholder="Cari atau tambah peran..."
+                  error={formErrors.roleTitle}
+                  options={Array.from(
+                    new Set([
+                      ...uniqueRoles,
+                      'Platform Multi-Company Developer',
+                      'Finance & Tax Supervisor',
+                      'Document Specialist',
+                      'Compliance Auditor',
+                      'Super Admin / CISO',
+                    ])
+                  ).map((role) => ({ value: role, label: role }))}
+                />
+              </div>
+
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#0F172A] block">Status Keanggotaan</label>
-                <div className="flex items-center gap-4 pt-1">
+                <div className="flex items-center gap-4 pt-2">
                   <label className="flex items-center gap-2 cursor-pointer text-xs">
                     <input
                       type="radio"
@@ -1047,154 +1611,149 @@ export default function UsersManagementPage() {
                   </label>
                 </div>
               </div>
+            </div>
 
-              {/* Field 6: Hak Akses (Searchable + Category Filtered Multi-select) */}
+            {/* Permissions */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-[#0F172A] block">
+                  Hak Akses Kunci <span className="text-rose-500">*</span> ({formData.permissions.length} dipilih)
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData({
+                        ...formData,
+                        permissions: ALL_AVAILABLE_PERMISSIONS.map((p) => p.key),
+                      })
+                    }
+                    className="text-[10px] text-[#4F46E5] font-semibold hover:underline cursor-pointer"
+                  >
+                    Pilih Semua
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({ ...formData, permissions: [] })}
+                    className="text-[10px] text-slate-500 font-semibold hover:underline cursor-pointer"
+                  >
+                    Kosongkan
+                  </button>
+                </div>
+              </div>
+
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#0F172A] block">
-                    Hak Akses Kunci <span className="text-rose-500">*</span> ({formData.permissions.length} dipilih)
-                  </label>
-                  <div className="flex gap-2">
+                <div className="relative">
+                  <SearchIcon className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={modalPermSearch}
+                    onChange={(e) => setModalPermSearch(e.target.value)}
+                    placeholder="Cari nama, kunci, atau deskripsi hak akses..."
+                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#4F46E5]"
+                  />
+                  {modalPermSearch && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setFormData({
-                          ...formData,
-                          permissions: ALL_AVAILABLE_PERMISSIONS.map((p) => p.key),
-                        })
-                      }
-                      className="text-[10px] text-[#4F46E5] font-semibold hover:underline cursor-pointer"
+                      onClick={() => setModalPermSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Hapus pencarian hak akses"
                     >
-                      Pilih Semua
+                      <XIcon className="w-3 h-3" />
                     </button>
-                    <span className="text-slate-300">|</span>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, permissions: [] })}
-                      className="text-[10px] text-slate-500 font-semibold hover:underline cursor-pointer"
-                    >
-                      Kosongkan
-                    </button>
-                  </div>
-                </div>
-
-                {/* Search + Category Pills for Permissions */}
-                <div className="space-y-2">
-                  <div className="relative">
-                    <SearchIcon className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={modalPermSearch}
-                      onChange={(e) => setModalPermSearch(e.target.value)}
-                      placeholder="Cari nama, kunci, atau deskripsi hak akses..."
-                      className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#4F46E5]"
-                    />
-                    {modalPermSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setModalPermSearch('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                        aria-label="Hapus pencarian hak akses"
-                      >
-                        <XIcon className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {permissionCategories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setModalPermCategory(cat)}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
-                          modalPermCategory === cat
-                            ? 'bg-[#EEF2FF] text-[#4F46E5] border-[#4F46E5]/40'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="max-h-48 overflow-y-auto p-3 rounded-xl border border-[#CBD5E1] bg-[#FAFAFF] grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {filteredModalPermissions.length === 0 ? (
-                    <div className="col-span-full py-4 text-center text-xs text-slate-400">
-                      Tidak ada hak akses yang cocok dengan pencarian Anda.
-                    </div>
-                  ) : (
-                    filteredModalPermissions.map((perm) => {
-                      const checked = formData.permissions.includes(perm.key);
-                      return (
-                        <label
-                          key={perm.key}
-                          className={`flex items-start gap-2 p-2 rounded-lg border transition-colors cursor-pointer text-xs ${
-                            checked
-                              ? 'bg-[#EEF2FF] border-indigo-200 text-[#0F172A]'
-                              : 'bg-white border-[#E2E8F0] text-slate-600'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setFormData({
-                                  ...formData,
-                                  permissions: [...formData.permissions, perm.key],
-                                });
-                              } else {
-                                setFormData({
-                                  ...formData,
-                                  permissions: formData.permissions.filter((k) => k !== perm.key),
-                                });
-                              }
-                            }}
-                            className="mt-0.5 rounded border-[#CBD5E1] text-[#4F46E5] focus:ring-[#4F46E5]"
-                          />
-                          <div className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-[11px] truncate">{perm.label}</span>
-                            </div>
-                            <span className="text-[10px] text-[#64748B] line-clamp-1">{perm.desc}</span>
-                          </div>
-                        </label>
-                      );
-                    })
                   )}
                 </div>
-                {formErrors.permissions && <p className="text-[11px] text-rose-500">{formErrors.permissions}</p>}
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {permissionCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setModalPermCategory(cat)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                        modalPermCategory === cat
+                          ? 'bg-[#EEF2FF] text-[#4F46E5] border-[#4F46E5]/40'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Form Buttons */}
-              <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    setIsAddOpen(false);
-                    setEditUser(null);
-                  }}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                >
-                  {editUser ? 'Simpan Perubahan' : 'Tambahkan Anggota'}
-                </Button>
+              <div className="max-h-44 overflow-y-auto p-3 rounded-xl border border-[#CBD5E1] bg-[#FAFAFF] grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {filteredModalPermissions.length === 0 ? (
+                  <div className="col-span-full py-4 text-center text-xs text-slate-400">
+                    Tidak ada hak akses yang cocok dengan pencarian Anda.
+                  </div>
+                ) : (
+                  filteredModalPermissions.map((perm) => {
+                    const checked = formData.permissions.includes(perm.key);
+                    return (
+                      <label
+                        key={perm.key}
+                        className={`flex items-start gap-2 p-2 rounded-lg border transition-colors cursor-pointer text-xs ${
+                          checked
+                            ? 'bg-[#EEF2FF] border-indigo-200 text-[#0F172A]'
+                            : 'bg-white border-[#E2E8F0] text-slate-600'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setFormData({
+                                ...formData,
+                                permissions: [...formData.permissions, perm.key],
+                              });
+                            } else {
+                              setFormData({
+                                ...formData,
+                                permissions: formData.permissions.filter((k) => k !== perm.key),
+                              });
+                            }
+                          }}
+                          className="mt-0.5 rounded border-[#CBD5E1] text-[#4F46E5] focus:ring-[#4F46E5]"
+                        />
+                        <div className="flex flex-col min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-[11px] truncate">{perm.label}</span>
+                          </div>
+                          <span className="text-[10px] text-[#64748B] line-clamp-1">{perm.desc}</span>
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
               </div>
-            </form>
+              {formErrors.permissions && <p className="text-[11px] text-rose-500">{formErrors.permissions}</p>}
+            </div>
+
+            <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setIsAddOpen(false);
+                  setEditUser(null);
+                }}
+              >
+                Batal
+              </Button>
+              <Button type="submit" variant="primary" size="md">
+                {editUser ? 'Simpan Perubahan' : 'Tambahkan Anggota'}
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
 
       {/* ======================================================== */}
-      {/* 3. DELETE CONFIRMATION DIALOG */}
+      {/* 3. DELETE MEMBER CONFIRMATION */}
       {/* ======================================================== */}
       <ConfirmDialog
         isOpen={Boolean(deleteUser)}
@@ -1209,8 +1768,16 @@ export default function UsersManagementPage() {
                 Seluruh hak akses ke dashboard DokumenAI Enterprise akan segera dicabut.
               </p>
               <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-0.5">
-                <div><strong>Departemen:</strong> {deleteUser.department}</div>
-                <div><strong>Peran:</strong> {deleteUser.roleTitle}</div>
+                <div>
+                  <strong>Perusahaan:</strong>{' '}
+                  {companyMap.get(deleteUser.companyId || '')?.name || deleteUser.companyId}
+                </div>
+                <div>
+                  <strong>Departemen:</strong> {deleteUser.department}
+                </div>
+                <div>
+                  <strong>Peran:</strong> {deleteUser.roleTitle}
+                </div>
               </div>
             </div>
           ) : null
@@ -1220,7 +1787,128 @@ export default function UsersManagementPage() {
         variant="danger"
       />
 
-      {/* Shared Action Menu (Triggered by 3-dot button hover/click or right-click context menu) */}
+      {/* ======================================================== */}
+      {/* 4. COMPANY CRUD MODAL (Add / Edit Company) */}
+      {/* ======================================================== */}
+      <Modal
+        isOpen={isCompanyModalOpen}
+        onClose={() => {
+          setIsCompanyModalOpen(false);
+          setEditingCompany(null);
+        }}
+        title={editingCompany ? `Edit Perusahaan: ${editingCompany.name}` : '+ Tambah Perusahaan Baru'}
+        subtitle="Kelola profil entitas perusahaan dengan ruang penyimpanan dokumen, pengguna, dan konfigurasi terisolasi."
+        maxWidth="md"
+      >
+        <form onSubmit={handleCompanyFormSubmit} noValidate className="space-y-4">
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-[#0F172A] block">
+              Nama Perusahaan <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="text"
+              value={companyFormData.name}
+              onChange={(e) => setCompanyFormData({ ...companyFormData, name: e.target.value })}
+              placeholder="Contoh: PT Maju Sentosa Energi Tbk"
+              className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A]"
+            />
+            {companyFormErrors.name && <p className="text-[11px] text-rose-500">{companyFormErrors.name}</p>}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-[#0F172A] block">
+                Kode Tenant <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={companyFormData.code}
+                onChange={(e) =>
+                  setCompanyFormData({ ...companyFormData, code: e.target.value.toUpperCase() })
+                }
+                placeholder="MSE-JKT"
+                className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A] uppercase"
+              />
+              {companyFormErrors.code && <p className="text-[11px] text-rose-500">{companyFormErrors.code}</p>}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-[#0F172A] block">
+                NPWP Perusahaan <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={companyFormData.taxId}
+                onChange={(e) => setCompanyFormData({ ...companyFormData, taxId: e.target.value })}
+                placeholder="01.555.666.7-011.000"
+                className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A]"
+              />
+              {companyFormErrors.taxId && <p className="text-[11px] text-rose-500">{companyFormErrors.taxId}</p>}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-[#0F172A] block">Alamat Kantor (Opsional)</label>
+            <input
+              type="text"
+              value={companyFormData.address}
+              onChange={(e) => setCompanyFormData({ ...companyFormData, address: e.target.value })}
+              placeholder="Jl. Jend. Sudirman Kav. 21, Jakarta"
+              className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs text-[#0F172A]"
+            />
+          </div>
+
+          <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                setIsCompanyModalOpen(false);
+                setEditingCompany(null);
+              }}
+            >
+              Batal
+            </Button>
+            <Button type="submit" variant="primary" size="md">
+              {editingCompany ? 'Simpan Perusahaan' : 'Tambahkan Perusahaan'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ======================================================== */}
+      {/* 5. DELETE COMPANY CONFIRMATION */}
+      {/* ======================================================== */}
+      <ConfirmDialog
+        isOpen={Boolean(deleteCompanyTarget)}
+        onClose={() => setDeleteCompanyTarget(null)}
+        onConfirm={handleDeleteCompanyConfirm}
+        title="Hapus Perusahaan (Tenant)?"
+        description={
+          deleteCompanyTarget ? (
+            <div className="space-y-3">
+              <p>
+                Anda akan menghapus perusahaan{' '}
+                <strong className="text-rose-600">{deleteCompanyTarget.name}</strong> ({deleteCompanyTarget.code}).
+                Seluruh data anggota, dokumen, batch, dan konfigurasi terisolasi milik perusahaan ini akan ikut dibersihkan.
+              </p>
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-0.5">
+                <div>
+                  <strong>Anggota Terdaftar:</strong> {companyMetrics.memberCounts.get(deleteCompanyTarget.id) || 0} user
+                </div>
+                <div>
+                  <strong>Dokumen Tersimpan:</strong> {companyMetrics.docCounts.get(deleteCompanyTarget.id) || 0} dokumen
+                </div>
+              </div>
+            </div>
+          ) : null
+        }
+        confirmLabel="Ya, Hapus Perusahaan"
+        cancelLabel="Batal"
+        variant="danger"
+      />
+
       {activeMenu && (
         <RBACActionMenu
           isOpen={Boolean(activeMenu)}
@@ -1236,5 +1924,13 @@ export default function UsersManagementPage() {
         />
       )}
     </div>
+  );
+}
+
+export default function UsersManagementPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-[#64748B]">Memuat Manajemen Tim &amp; Perusahaan...</div>}>
+      <UsersManagementInner />
+    </Suspense>
   );
 }

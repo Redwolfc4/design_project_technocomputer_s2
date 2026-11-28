@@ -87,6 +87,7 @@ export class DocumentService {
       totalAmount?: number;
       subtotal?: number;
       taxAmount?: number;
+      currency?: string;
       notes?: string;
     },
     actorName = 'Staff Administrasi',
@@ -116,11 +117,44 @@ export class DocumentService {
     }
 
     const prevVendor = current.vendorName;
+    const prevCurrency = current.currency;
+    const { notes: noteText, ...scalarMetadata } = metadata;
+
+    // Keep extracted fields in sync with updated document-level metadata
+    const syncedFields = current.fields.map((field) => {
+      if (
+        scalarMetadata.fileNumber !== undefined &&
+        ['invoice_number', 'document_number', 'po_number', 'contract_number'].includes(field.key)
+      ) {
+        return { ...field, value: scalarMetadata.fileNumber, isEdited: field.value !== scalarMetadata.fileNumber || field.isEdited };
+      }
+      if (
+        scalarMetadata.vendorName !== undefined &&
+        ['vendor_name', 'supplier_name', 'party_name'].includes(field.key)
+      ) {
+        return { ...field, value: scalarMetadata.vendorName, isEdited: field.value !== scalarMetadata.vendorName || field.isEdited };
+      }
+      if (
+        scalarMetadata.vendorTaxId !== undefined &&
+        ['vendor_tax_id', 'npwp'].includes(field.key)
+      ) {
+        return { ...field, value: scalarMetadata.vendorTaxId, isEdited: field.value !== scalarMetadata.vendorTaxId || field.isEdited };
+      }
+      if (
+        scalarMetadata.totalAmount !== undefined &&
+        ['total_amount', 'grand_total'].includes(field.key)
+      ) {
+        return { ...field, value: scalarMetadata.totalAmount, isEdited: field.value !== scalarMetadata.totalAmount || field.isEdited };
+      }
+      return field;
+    });
+
     const updated: DocumentRecord = {
       ...current,
-      ...metadata,
+      ...scalarMetadata,
       companyId: current.companyId,
-      notes: metadata.notes
+      fields: syncedFields,
+      notes: noteText
         ? [
             ...current.notes,
             {
@@ -128,7 +162,7 @@ export class DocumentService {
               author: actorName,
               authorRole: 'Editor',
               timestamp: new Date().toISOString(),
-              message: metadata.notes,
+              message: noteText,
               type: 'note',
             },
           ]
@@ -146,8 +180,8 @@ export class DocumentService {
       resourceId: updated.id,
       resourceName: updated.fileName,
       details: `Memperbarui metadata dokumen ${updated.fileNumber}`,
-      previousValue: `Vendor: ${prevVendor}, Total: ${current.totalAmount}`,
-      newValue: `Vendor: ${updated.vendorName}, Total: ${updated.totalAmount}`,
+      previousValue: `Vendor: ${prevVendor}, Total: ${prevCurrency} ${current.totalAmount}`,
+      newValue: `Vendor: ${updated.vendorName}, Total: ${updated.currency} ${updated.totalAmount}`,
       status: 'success',
       ipAddress: '127.0.0.1 (Web Demo)',
       companyId: updated.companyId,

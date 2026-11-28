@@ -1,6 +1,7 @@
 import {
   STORAGE_KEYS,
   isClientEnvironment,
+  isDeveloperSession,
   resolveSessionCompanyId,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -95,14 +96,19 @@ export class IntegrationService {
 
   static getIntegrations(companyId?: string): IntegrationEndpoint[] {
     const all = this.getAllRawIntegrations();
+    if (!isClientEnvironment()) {
+      if (!companyId || companyId === 'all') return all;
+      return all.filter((i) => i.companyId === companyId);
+    }
+    const allowAll = isDeveloperSession();
+    if (companyId === 'all' && allowAll) {
+      return all;
+    }
     const targetCompanyId =
-      companyId && companyId !== 'all'
+      allowAll && companyId && companyId !== 'all'
         ? companyId
-        : isClientEnvironment()
-        ? resolveSessionCompanyId()
-        : undefined;
+        : resolveSessionCompanyId();
 
-    if (!targetCompanyId) return all;
     return all.filter((i) => i.companyId === targetCompanyId);
   }
 
@@ -151,7 +157,7 @@ export class IntegrationService {
     if (index === -1) {
       return { success: false, error: 'Konfigurasi integrasi tidak ditemukan.' };
     }
-    if (list[index].companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && list[index].companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Konektor integrasi milik perusahaan lain.',
@@ -161,7 +167,10 @@ export class IntegrationService {
     const updated: IntegrationEndpoint = {
       ...list[index],
       ...updates,
-      companyId: list[index].companyId,
+      companyId:
+        isDeveloperSession() && updates.companyId && updates.companyId !== 'all'
+          ? updates.companyId
+          : list[index].companyId,
     };
     list[index] = updated;
     safeLocalStorageSet(STORAGE_KEYS.INTEGRATIONS, list);
@@ -192,7 +201,7 @@ export class IntegrationService {
     const list = this.getAllRawIntegrations();
     const target = list.find((i) => i.id === id);
     if (!target) return { success: false, error: 'Integrasi tidak ditemukan.' };
-    if (target.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && target.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Tidak dapat menghapus integrasi perusahaan lain.',

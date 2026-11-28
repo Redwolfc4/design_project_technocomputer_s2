@@ -41,7 +41,17 @@ function VerificationWorkspaceInner() {
     rejectDocument,
   } = useVerification();
 
-  const { activeCompanyId, activeDepartment } = useAppScope();
+  const {
+    activeCompanyId,
+    setActiveCompanyId,
+    allowedCompanies,
+    canChangeCompany,
+    activeDepartmentId,
+    setActiveDepartmentId,
+    allowedDepartments,
+    canChangeDepartment,
+    activeDepartment,
+  } = useAppScope();
   const toast = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -52,8 +62,8 @@ function VerificationWorkspaceInner() {
 
   const filteredDocuments = useMemo(() => {
     return documents.filter((doc) => {
-      // 0. Strict Scope Isolation (per-company & department)
-      if (doc.companyId !== activeCompanyId) return false;
+      // 0. Strict Scope Isolation (per-company & department; 'all' allowed exclusively for developer)
+      if (activeCompanyId !== 'all' && doc.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const docDept = (doc as unknown as { department?: string }).department;
         if (docDept && docDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -120,7 +130,9 @@ function VerificationWorkspaceInner() {
     statusFilter !== 'all' ||
     typeFilter !== 'all' ||
     confidenceFilter !== 'all' ||
-    Boolean(dateRange && dateRange.preset !== 'all');
+    Boolean(dateRange && dateRange.preset !== 'all') ||
+    (canChangeCompany && activeCompanyId !== 'all') ||
+    (canChangeDepartment && activeDepartmentId !== 'all');
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -128,11 +140,53 @@ function VerificationWorkspaceInner() {
     setTypeFilter('all');
     setConfidenceFilter('all');
     setDateRange({ preset: 'all' });
+    if (canChangeCompany) setActiveCompanyId('all');
+    if (canChangeDepartment) setActiveDepartmentId('all');
     toast.info('Filter antrean verifikasi berhasil direset.', { title: 'Filter Direset' });
   };
 
+  const companyCodeMap = useMemo(() => {
+    const map = new Map<string, string>();
+    allowedCompanies.forEach((c) => map.set(c.id, c.code));
+    return map;
+  }, [allowedCompanies]);
+
   const filterConfigs: FilterConfig[] = useMemo(
     () => [
+      ...(canChangeCompany
+        ? [
+            {
+              id: 'companyScope',
+              label: 'Perusahaan (Scope)',
+              type: 'select' as const,
+              placeholder: 'Semua Perusahaan',
+              searchable: true,
+              options: [
+                { label: 'Semua Perusahaan', value: 'all' },
+                ...allowedCompanies.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+              ],
+              selectedValue: activeCompanyId,
+              onChange: (val: string | string[]) => setActiveCompanyId(val as string),
+            },
+          ]
+        : []),
+      ...(canChangeDepartment
+        ? [
+            {
+              id: 'departmentScope',
+              label: 'Departemen',
+              type: 'select' as const,
+              placeholder: 'Semua Departemen',
+              searchable: true,
+              options: [
+                { label: 'Semua Departemen', value: 'all' },
+                ...allowedDepartments.map((d) => ({ label: `${d.code} - ${d.name}`, value: d.id })),
+              ],
+              selectedValue: activeDepartmentId,
+              onChange: (val: string | string[]) => setActiveDepartmentId(val as string),
+            },
+          ]
+        : []),
       {
         id: 'status',
         label: 'Status Verifikasi',
@@ -188,7 +242,20 @@ function VerificationWorkspaceInner() {
         onChange: (val) => setDateRange(val as DateRangeValue),
       },
     ],
-    [statusFilter, typeFilter, confidenceFilter, dateRange]
+    [
+      canChangeCompany,
+      allowedCompanies,
+      activeCompanyId,
+      setActiveCompanyId,
+      canChangeDepartment,
+      allowedDepartments,
+      activeDepartmentId,
+      setActiveDepartmentId,
+      statusFilter,
+      typeFilter,
+      confidenceFilter,
+      dateRange,
+    ]
   );
 
   const pendingList = documents.filter((d) => d.status === 'needs_review');
@@ -292,7 +359,14 @@ function VerificationWorkspaceInner() {
                               {badge.label}
                             </span>
                           </div>
-                          <div className="text-[11px] text-[#475569] font-medium truncate">{doc.vendorName}</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-[11px] text-[#475569] font-medium truncate">{doc.vendorName}</div>
+                            {canChangeCompany && doc.companyId && companyCodeMap.has(doc.companyId) && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                                {companyCodeMap.get(doc.companyId)}
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center justify-between text-[11px] pt-1">
                             <span className="font-semibold text-[#0F172A]">{formatIDR(doc.totalAmount)}</span>
                             <span

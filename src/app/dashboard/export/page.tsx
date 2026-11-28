@@ -44,11 +44,9 @@ type TargetSystem = 'sap' | 'oracle' | 'djp_tax' | 'generic';
 
 export default function ExportIntegrationsPage() {
   const toast = useToast();
-  const { activeCompanyId } = useAppScope();
+  const { activeCompanyId, setActiveCompanyId, allowedCompanies, canChangeCompany } = useAppScope();
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
-  const [integrations, setIntegrations] = useState<IntegrationEndpoint[]>(() =>
-    IntegrationService.getIntegrations(activeCompanyId)
-  );
+  const [integrations, setIntegrations] = useState<IntegrationEndpoint[]>([]);
   const [targetSystem, setTargetSystem] = useState<TargetSystem>('sap');
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -159,7 +157,8 @@ export default function ExportIntegrationsPage() {
   }, [filteredIntegrations, currentPage, pageSize]);
 
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, systemFilter, authFilter, formatFilter, statusFilter, pageSize]);
 
   const isFilterActive =
@@ -167,7 +166,8 @@ export default function ExportIntegrationsPage() {
     systemFilter !== 'all' ||
     authFilter !== 'all' ||
     formatFilter !== 'all' ||
-    statusFilter !== 'all';
+    statusFilter !== 'all' ||
+    (canChangeCompany && activeCompanyId !== 'all');
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -175,12 +175,30 @@ export default function ExportIntegrationsPage() {
     setAuthFilter('all');
     setFormatFilter('all');
     setStatusFilter('all');
+    if (canChangeCompany) setActiveCompanyId('all');
     setCurrentPage(1);
     toast.info('Filter konektor integrasi berhasil direset.', { title: 'Filter Direset' });
   };
 
   const connectorFilters: FilterConfig[] = useMemo(
     () => [
+      ...(canChangeCompany
+        ? [
+            {
+              id: 'companyScope',
+              label: 'Perusahaan (Scope)',
+              type: 'select' as const,
+              placeholder: 'Semua Perusahaan',
+              searchable: true,
+              options: [
+                { label: 'Semua Perusahaan', value: 'all' },
+                ...allowedCompanies.map((c) => ({ label: `${c.code} · ${c.name}`, value: c.id })),
+              ],
+              selectedValue: activeCompanyId,
+              onChange: (val: string | string[]) => setActiveCompanyId(val as string),
+            },
+          ]
+        : []),
       {
         id: 'systemType',
         label: 'Tipe Sistem ERP',
@@ -243,7 +261,7 @@ export default function ExportIntegrationsPage() {
         onChange: (val) => setStatusFilter(val || 'all'),
       },
     ],
-    [systemFilter, authFilter, formatFilter, statusFilter]
+    [canChangeCompany, allowedCompanies, activeCompanyId, setActiveCompanyId, systemFilter, authFilter, formatFilter, statusFilter]
   );
 
   const handleExportConnectors = (format: 'csv' | 'xls') => {
@@ -499,7 +517,7 @@ export default function ExportIntegrationsPage() {
     } else {
       IntegrationService.addIntegration({
         ...payload,
-        companyId: activeCompanyId,
+        companyId: activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId,
       });
       toast.success(`Konektor "${payload.name}" berhasil ditambahkan.`, {
         title: 'Konektor Ditambahkan',

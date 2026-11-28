@@ -88,8 +88,10 @@ export class SettingService {
   }
 
   static getSettings(companyId?: string): WorkspaceSettings {
-    const targetCompanyId =
+    const rawTarget =
       companyId && companyId !== 'all' ? companyId : resolveSessionCompanyId();
+    const targetCompanyId =
+      rawTarget === 'all' ? CompanyService.getCompanies()[0]?.id || 'comp-01' : rawTarget;
     const map = this.getSettingsMap();
     if (map[targetCompanyId]) {
       return map[targetCompanyId];

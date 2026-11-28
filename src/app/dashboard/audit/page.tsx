@@ -42,7 +42,7 @@ export default function AuditTrailPage() {
     activeDepartment,
   } = useAppScope();
   const toast = useToast();
-  const [logs, setLogs] = useState<AuditLogEntry[]>(() => AuditService.getLogs(activeCompanyId));
+  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterAction, setFilterAction] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -81,8 +81,8 @@ export default function AuditTrailPage() {
 
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
-      // 0. Strict Company & Department Isolation
-      if (log.companyId !== activeCompanyId) return false;
+      // 0. Strict Company & Department Isolation ('all' permitted only for developer)
+      if (activeCompanyId !== 'all' && log.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const logDept = log.department;
         if (logDept && logDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -117,7 +117,8 @@ export default function AuditTrailPage() {
   }, [filteredLogs, currentPage, pageSize]);
 
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, filterAction, filterStatus, filterRole, dateRange, activeCompanyId, activeDepartment, pageSize]);
 
   const isFilterActive =

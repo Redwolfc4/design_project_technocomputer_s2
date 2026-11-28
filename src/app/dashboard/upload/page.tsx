@@ -5,8 +5,14 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Topbar } from '@/components/layout/Topbar';
 import { DocumentService } from '@/lib/modules/documents/document.service';
 import { BatchService, BatchItemDraft } from '@/lib/modules/batches/batch.service';
-import { DocumentRecord, DocumentType } from '@/types';
+import { DocumentRecord } from '@/types';
 import { formatIDR, getDocumentTypeLabel, getStatusBadgeInfo } from '@/lib/utils/formatters';
+import {
+  generateDocumentStructureFromFile,
+  generateRandomSpecimenStructure,
+  buildDocumentRecordFromStructure,
+  GeneratedDocumentStructure,
+} from '@/lib/utils/documentStructureGenerator';
 import {
   UploadCloudIcon,
   CheckCircleIcon,
@@ -19,6 +25,8 @@ import {
   MoreHorizontalIcon,
   SparklesIcon,
   ChevronDownIcon,
+  RefreshCwIcon,
+  BuildingIcon,
 } from '@/components/ui/icons';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SectionHeader } from '@/components/shared/SectionHeader';
@@ -41,120 +49,27 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { SearchableSelect } from '@/components/ui/Select';
 
-function createUploadTimestamp(): number {
-  return Date.now();
-}
-
-const DEFAULT_FORM_VALUES: {
-  selectedType: DocumentType;
-  vendorName: string;
-  fileNumber: string;
-  nominal: string;
-} = {
-  selectedType: 'tax_invoice',
-  vendorName: 'PT Telkom Prima Nusantara',
-  fileNumber: '010.002-26.99410123',
-  nominal: '35000000',
-};
-
 function createDocumentFromBatchDraft(
   item: BatchItemDraft,
   companyId: string,
   defaultDepartment?: string
 ): DocumentRecord {
-  const nowTs = Date.now();
-  const nowIso = new Date(nowTs).toISOString();
-  const subtotalVal = item.nominal;
-  const taxVal = Math.round(subtotalVal * 0.11);
-  const totalVal = subtotalVal + taxVal;
-
-  return {
-    id: `doc-${nowTs}`,
-    fileNumber: item.fileNumber,
-    title: item.fileName,
+  const structure = generateDocumentStructureFromFile({
     fileName: item.fileName,
     fileSize: item.fileSize,
-    fileType: 'application/pdf',
-    documentType: item.documentType,
-    status: 'needs_review',
-    uploadedAt: nowIso,
-    processedAt: nowIso,
-    vendorName: item.vendorName,
-    vendorTaxId: '01.999.888.7-011.000',
-    currency: 'IDR',
-    subtotal: subtotalVal,
-    taxAmount: taxVal,
-    totalAmount: totalVal,
-    taxRatePercent: 11,
-    confidence: 88,
-    processingTimeMs: 1200,
-    assignedReviewer: 'Rizky Pratama',
+    forcedType: item.documentType,
+    overrideNumber: item.fileNumber,
+    overrideVendor: item.vendorName,
+    overrideSubtotal: item.nominal,
+  });
+
+  return buildDocumentRecordFromStructure(structure, {
     companyId: item.companyId || companyId,
     department: item.department || defaultDepartment || 'Finance, AP & Tax',
-    isSimulatedAI: true,
-    extractionProfile: 'Indonesian Enterprise OCR Standard',
-    previewUrl: '/demo-documents/sample-faktur-1.png',
+    title: item.fileName,
+    actor: 'Batch OCR Engine',
     tags: ['Batch Processed', 'Needs Review'],
-    notes: [],
-    lineItems: [
-      {
-        id: `item-${nowTs}-1`,
-        itemNumber: 1,
-        description: `Pengadaan Berkas ${item.fileNumber}`,
-        quantity: 1,
-        unit: 'Lot',
-        unitPrice: subtotalVal,
-        totalPrice: subtotalVal,
-        confidence: 0.92,
-      },
-    ],
-    fields: [
-      {
-        id: `f-${nowTs}-1`,
-        key: 'invoice_number',
-        label: 'Nomor Dokumen',
-        value: item.fileNumber,
-        originalValue: item.fileNumber,
-        confidence: 0.96,
-        isEdited: false,
-        isRequired: true,
-        validationStatus: 'valid',
-        category: 'header',
-      },
-      {
-        id: `f-${nowTs}-2`,
-        key: 'vendor_name',
-        label: 'Nama Penjual / Vendor',
-        value: item.vendorName,
-        originalValue: item.vendorName,
-        confidence: 0.95,
-        isEdited: false,
-        isRequired: true,
-        validationStatus: 'valid',
-        category: 'vendor',
-      },
-      {
-        id: `f-${nowTs}-3`,
-        key: 'total_amount',
-        label: 'Total Nilai Transaksi',
-        value: totalVal,
-        originalValue: totalVal,
-        confidence: 0.98,
-        isEdited: false,
-        isRequired: true,
-        validationStatus: 'valid',
-        category: 'amount',
-      },
-    ],
-    auditHistory: [
-      {
-        timestamp: nowIso,
-        actor: 'Batch OCR Engine',
-        action: 'BATCH_INGESTION_COMPLETED',
-        details: 'Berkas berhasil diproses dari antrean batch dan masuk antrean verifikasi',
-      },
-    ],
-  };
+  });
 }
 
 function DocumentUploadContent() {
@@ -178,10 +93,9 @@ function DocumentUploadContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(shouldAutoOpenUpload);
-  const [selectedType, setSelectedType] = useState<DocumentType>(DEFAULT_FORM_VALUES.selectedType);
-  const [vendorName, setVendorName] = useState(DEFAULT_FORM_VALUES.vendorName);
-  const [fileNumber, setFileNumber] = useState(DEFAULT_FORM_VALUES.fileNumber);
-  const [nominal, setNominal] = useState(DEFAULT_FORM_VALUES.nominal);
+  const [generatedStructure, setGeneratedStructure] = useState<GeneratedDocumentStructure | null>(null);
+  const [regenerateVariant, setRegenerateVariant] = useState(0);
+  const [uploadCompanyId, setUploadCompanyId] = useState<string>('');
   const [isSavePopoverOpen, setIsSavePopoverOpen] = useState(false);
   const savePopoverRef = useRef<HTMLDivElement>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -192,9 +106,7 @@ function DocumentUploadContent() {
   const [isDragging, setIsDragging] = useState(false);
 
   // Batch Drafts State (strictly scoped per company)
-  const [batchDrafts, setBatchDrafts] = useState<BatchItemDraft[]>(() =>
-    BatchService.getBatches(activeCompanyId)
-  );
+  const [batchDrafts, setBatchDrafts] = useState<BatchItemDraft[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'non_draft' | 'draft'>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -225,8 +137,8 @@ function DocumentUploadContent() {
 
   const filteredDrafts = useMemo(() => {
     return batchDrafts.filter((b) => {
-      // 0. Strict Company Scope Filter
-      if (b.companyId !== activeCompanyId) return false;
+      // 0. Strict Company Scope Filter ('all' permitted only for developer)
+      if (activeCompanyId !== 'all' && b.companyId !== activeCompanyId) return false;
       if (activeDepartment && activeDepartment.id !== 'all') {
         const batchDept = b.department;
         if (batchDept && batchDept.toLowerCase() !== activeDepartment.name.toLowerCase()) {
@@ -255,7 +167,8 @@ function DocumentUploadContent() {
   }, [filteredDrafts, currentPage, pageSize]);
 
   useEffect(() => {
-    setCurrentPage(1);
+    const timer = setTimeout(() => setCurrentPage(1), 0);
+    return () => clearTimeout(timer);
   }, [searchQuery, statusFilter, typeFilter, activeCompanyId, activeDepartment, pageSize]);
 
   const isFilterActive = searchQuery.trim() !== '' || statusFilter !== 'all' || typeFilter !== 'all';
@@ -385,39 +298,32 @@ function DocumentUploadContent() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isSavePopoverOpen]);
 
-  const validateUploadForm = () => {
-    const badge = isDemo ? 'Demo Sandbox' : 'Unggah Dokumen';
-    if (!fileNumber.trim()) {
-      toast.error('Nomor Seri / Referensi dokumen wajib diisi.', {
-        title: 'Data Dokumen Belum Lengkap',
-        badge,
-      });
-      return false;
-    }
-    if (!vendorName.trim() || vendorName.trim().length < 2) {
-      toast.error('Nama Vendor Rekanan wajib diisi minimal 2 karakter.', {
-        title: 'Data Dokumen Belum Lengkap',
-        badge,
-      });
-      return false;
-    }
-    const parsedNominal = Number(nominal);
-    if (!nominal.trim() || Number.isNaN(parsedNominal) || parsedNominal <= 0) {
-      toast.error('Nominal DPP / Subtotal harus berupa angka lebih dari 0.', {
-        title: 'Nominal Tidak Valid',
-        badge,
-      });
-      return false;
-    }
-    return true;
+  const resolveUploadCompanyId = () => {
+    if (editingDraft?.companyId) return editingDraft.companyId;
+    if (activeCompanyId !== 'all') return activeCompanyId;
+    return uploadCompanyId || allowedCompanies[0]?.id || 'comp-01';
+  };
+
+  const resolveOrAutoGenerateStructure = (): GeneratedDocumentStructure => {
+    if (generatedStructure) return generatedStructure;
+    const nextSeed = regenerateVariant + 1;
+    setRegenerateVariant(nextSeed);
+    const autoGenerated = uploadedFile
+      ? generateDocumentStructureFromFile({
+          fileName: uploadedFile.name,
+          fileSize: uploadedFile.size,
+          fileType: uploadedFile.type,
+        })
+      : generateRandomSpecimenStructure(nextSeed);
+    setGeneratedStructure(autoGenerated);
+    return autoGenerated;
   };
 
   const handleOpenUploadModal = () => {
     setEditingDraft(null);
-    setSelectedType(DEFAULT_FORM_VALUES.selectedType);
-    setVendorName(DEFAULT_FORM_VALUES.vendorName);
-    setFileNumber(DEFAULT_FORM_VALUES.fileNumber);
-    setNominal(DEFAULT_FORM_VALUES.nominal);
+    setGeneratedStructure(null);
+    setRegenerateVariant(0);
+    setUploadCompanyId(activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId);
     setIsSavePopoverOpen(false);
     setUploadedFile(null);
     setIsDragging(false);
@@ -427,10 +333,18 @@ function DocumentUploadContent() {
 
   const handleOpenEditDraft = (item: BatchItemDraft) => {
     setEditingDraft(item);
-    setSelectedType(item.documentType);
-    setVendorName(item.vendorName);
-    setFileNumber(item.fileNumber);
-    setNominal(String(item.nominal));
+    setUploadCompanyId(item.companyId || allowedCompanies[0]?.id || 'comp-01');
+    setGeneratedStructure(
+      generateDocumentStructureFromFile({
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        forcedType: item.documentType,
+        overrideNumber: item.fileNumber,
+        overrideVendor: item.vendorName,
+        overrideSubtotal: item.nominal,
+      })
+    );
+    setRegenerateVariant(0);
     setIsSavePopoverOpen(false);
     setUploadedFile(null);
     setIsDragging(false);
@@ -480,15 +394,43 @@ function DocumentUploadContent() {
       }
       return;
     }
+
     setUploadedFile(file);
-    const cleanName = file.name.replace(/\.[^/.]+$/, '');
-    if (!fileNumber || fileNumber === DEFAULT_FORM_VALUES.fileNumber) {
-      setFileNumber(cleanName.slice(0, 30));
-    }
-    toast.info(`Berkas "${file.name}" dipilih dan siap diproses.`, {
-      title: 'Berkas Terlampir',
-      badge: isDemo ? 'Demo Sandbox' : 'Unggah Dokumen',
+    const autoGenerated = generateDocumentStructureFromFile({
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type,
     });
+    setGeneratedStructure(autoGenerated);
+
+    toast.success(
+      `Berkas "${file.name}" diterima & struktur ${getDocumentTypeLabel(autoGenerated.documentType)} (${autoGenerated.fileNumber}) langsung digenerate!`,
+      {
+        title: 'Struktur Otomatis Siap',
+        badge: isDemo ? 'Demo Sandbox' : 'Auto-Generate',
+      }
+    );
+  };
+
+  const handleGenerateSpecimenStructure = () => {
+    const nextVariant = regenerateVariant + 1;
+    setRegenerateVariant(nextVariant);
+    const nextStructure = uploadedFile
+      ? generateDocumentStructureFromFile({
+          fileName: uploadedFile.name,
+          fileSize: uploadedFile.size,
+          fileType: uploadedFile.type,
+          variantSeed: Date.now() + nextVariant * 131,
+        })
+      : generateRandomSpecimenStructure(nextVariant);
+    setGeneratedStructure(nextStructure);
+    toast.info(
+      `Struktur ${getDocumentTypeLabel(nextStructure.documentType)} (${nextStructure.fileNumber}) digenerate otomatis.`,
+      {
+        title: 'Struktur Digenerate',
+        badge: isDemo ? 'Demo Sandbox' : 'AI Generator',
+      }
+    );
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -520,26 +462,23 @@ function DocumentUploadContent() {
     }
   };
 
-  // Add or update current form in Batch Queue with chosen status ('ready' | 'draft')
+  // Add or update auto-generated structure in Batch Queue with chosen status ('ready' | 'draft')
   const handleSaveToBatchDraft = (targetStatus: 'ready' | 'draft') => {
     setIsSavePopoverOpen(false);
-    if (!validateUploadForm()) return;
-
+    const structure = resolveOrAutoGenerateStructure();
     const badge = isDemo ? 'Demo Sandbox' : 'Antrean Batch';
-    const num = Number(nominal);
-    const trimmedNumber = fileNumber.trim();
-    const trimmedVendor = vendorName.trim();
+    const trimmedNumber = structure.fileNumber;
 
     if (editingDraft) {
       const res = BatchService.updateBatchDraft(
         editingDraft.id,
         {
-          fileName: uploadedFile ? uploadedFile.name : editingDraft.fileName,
-          fileSize: uploadedFile ? uploadedFile.size : editingDraft.fileSize,
-          documentType: selectedType,
-          vendorName: trimmedVendor,
+          fileName: uploadedFile ? uploadedFile.name : structure.fileName || editingDraft.fileName,
+          fileSize: uploadedFile ? uploadedFile.size : structure.fileSize || editingDraft.fileSize,
+          documentType: structure.documentType,
+          vendorName: structure.vendorName,
           fileNumber: trimmedNumber,
-          nominal: num,
+          nominal: structure.subtotal,
           status: targetStatus,
         },
         undefined,
@@ -549,6 +488,7 @@ function DocumentUploadContent() {
       if (res.success) {
         setBatchDrafts(BatchService.getBatches(activeCompanyId));
         setUploadedFile(null);
+        setGeneratedStructure(null);
         setIsUploadModalOpen(false);
         setEditingDraft(null);
         toast.success(
@@ -566,27 +506,28 @@ function DocumentUploadContent() {
       return;
     }
 
-    const prefix = targetStatus === 'draft' ? 'Draf' : 'Berkas';
+    const resolvedTargetCompanyId = resolveUploadCompanyId();
     const res = BatchService.addBatchDraft({
-      fileName: uploadedFile ? uploadedFile.name : `${prefix}_${trimmedNumber}.pdf`,
-      fileSize: uploadedFile ? uploadedFile.size : 1500000,
-      documentType: selectedType,
-      vendorName: trimmedVendor,
+      fileName: structure.fileName,
+      fileSize: structure.fileSize,
+      documentType: structure.documentType,
+      vendorName: structure.vendorName,
       fileNumber: trimmedNumber,
-      nominal: num,
+      nominal: structure.subtotal,
       status: targetStatus,
-      companyId: activeCompanyId,
+      companyId: resolvedTargetCompanyId,
       department: activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax',
     });
 
     if (res.success) {
       setBatchDrafts(BatchService.getBatches(activeCompanyId));
       setUploadedFile(null);
+      setGeneratedStructure(null);
       setIsUploadModalOpen(false);
       toast.success(
         targetStatus === 'draft'
-          ? `Berkas "${trimmedNumber}" disimpan sebagai Draft di Antrean Batch!`
-          : `Berkas "${trimmedNumber}" (Siap Proses) dimasukkan ke Antrean Batch!`,
+          ? `Struktur "${trimmedNumber}" disimpan sebagai Draft di Antrean Batch!`
+          : `Struktur "${trimmedNumber}" (Siap Proses) dimasukkan ke Antrean Batch!`,
         { title: 'Ditambahkan ke Antrean', badge }
       );
     } else {
@@ -695,7 +636,8 @@ function DocumentUploadContent() {
 
   const handleProcessBatchItem = (item: BatchItemDraft) => {
     const defaultDept = activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax';
-    const newDoc = createDocumentFromBatchDraft(item, activeCompanyId, defaultDept);
+    const fallbackCompId = activeCompanyId === 'all' ? allowedCompanies[0]?.id || 'comp-01' : activeCompanyId;
+    const newDoc = createDocumentFromBatchDraft(item, fallbackCompId, defaultDept);
 
     DocumentService.createDocument(newDoc);
     BatchService.deleteBatchDraft(item.id, undefined, activeCompanyId);
@@ -738,136 +680,38 @@ function DocumentUploadContent() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateUploadForm()) return;
+    const structure = resolveOrAutoGenerateStructure();
 
     setIsProcessing(true);
 
     const stages = [
-      'Pre-processing berkas...',
-      'Optical Character Recognition (OCR)...',
-      'Ekstraksi Entitas & Bidang e-Faktur...',
-      'Validasi Aritmatika DPP + PPN 11%...',
+      'Pre-processing & pembacaan struktur berkas...',
+      'Auto-detect jenis dokumen & pengenalan entitas (OCR)...',
+      'Membangun struktur line item & field verifikasi...',
+      'Validasi aritmatika DPP + kalkulasi pajak otomatis...',
     ];
 
     stages.forEach((stage, idx) => {
       setTimeout(() => {
         setProgressStage(stage);
-      }, (idx + 1) * 350);
+      }, (idx + 1) * 320);
     });
 
     const draftBeingProcessed = editingDraft;
-    const trimmedNumber = fileNumber.trim();
-    const trimmedVendor = vendorName.trim();
-    const parsedNominal = Number(nominal);
+    const targetCompanyId = resolveUploadCompanyId();
+    const targetDepartment =
+      draftBeingProcessed?.department ||
+      activeDepartment?.name ||
+      allowedDepartments[0]?.name ||
+      'Finance, AP & Tax';
 
     setTimeout(() => {
-      const nowTs = createUploadTimestamp();
-      const nowIso = new Date(nowTs).toISOString();
-      const subtotalVal = parsedNominal;
-      const taxVal = Math.round(subtotalVal * 0.11);
-      const totalVal = subtotalVal + taxVal;
-
-      const resolvedFileName = uploadedFile
-        ? uploadedFile.name
-        : draftBeingProcessed
-          ? draftBeingProcessed.fileName
-          : `Scan_${trimmedNumber.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
-
-      const resolvedTitle = uploadedFile
-        ? uploadedFile.name
-        : draftBeingProcessed
-          ? draftBeingProcessed.fileName
-          : `Unggahan Baru - ${trimmedNumber}`;
-
-      const newDoc: DocumentRecord = {
-        id: `doc-${nowTs}`,
-        fileNumber: trimmedNumber,
-        title: resolvedTitle,
-        fileName: resolvedFileName,
-        fileSize: uploadedFile ? uploadedFile.size : draftBeingProcessed ? draftBeingProcessed.fileSize : 450000,
-        fileType: (uploadedFile && ['application/pdf', 'image/png', 'image/jpeg'].includes(uploadedFile.type)
-          ? uploadedFile.type
-          : 'application/pdf') as 'application/pdf' | 'image/png' | 'image/jpeg',
-        documentType: selectedType,
-        status: 'needs_review',
-        uploadedAt: nowIso,
-        processedAt: nowIso,
-        vendorName: trimmedVendor,
-        vendorTaxId: '01.999.888.7-011.000',
-        currency: 'IDR',
-        subtotal: subtotalVal,
-        taxAmount: taxVal,
-        totalAmount: totalVal,
-        taxRatePercent: 11,
-        confidence: 86,
-        processingTimeMs: 1350,
-        assignedReviewer: 'Rizky Pratama',
-        companyId: activeCompanyId,
-        department: activeDepartment?.name || allowedDepartments[0]?.name || 'Finance, AP & Tax',
-        isSimulatedAI: true,
-        extractionProfile: 'Indonesian Commercial Invoice Standard',
-        previewUrl: '/demo-documents/sample-faktur-1.png',
-        tags: ['New Upload', 'Batch 01', 'Needs Review'],
-        notes: [],
-        lineItems: [
-          {
-            id: `item-${nowTs}-1`,
-            itemNumber: 1,
-            description: 'Item Jasa / Pengadaan Dokumen Baru',
-            quantity: 1,
-            unit: 'Unit',
-            unitPrice: subtotalVal,
-            totalPrice: subtotalVal,
-            confidence: 0.9,
-          },
-        ],
-        fields: [
-          {
-            id: `f-${nowTs}-1`,
-            key: 'invoice_number',
-            label: 'Nomor Dokumen',
-            value: trimmedNumber,
-            originalValue: trimmedNumber,
-            confidence: 0.95,
-            isEdited: false,
-            isRequired: true,
-            validationStatus: 'valid',
-            category: 'header',
-          },
-          {
-            id: `f-${nowTs}-2`,
-            key: 'vendor_name',
-            label: 'Nama Vendor / PKP Penjual',
-            value: trimmedVendor,
-            originalValue: trimmedVendor,
-            confidence: 0.93,
-            isEdited: false,
-            isRequired: true,
-            validationStatus: 'valid',
-            category: 'vendor',
-          },
-          {
-            id: `f-${nowTs}-3`,
-            key: 'total_amount',
-            label: 'Total Tagihan (Grand Total)',
-            value: totalVal,
-            originalValue: totalVal,
-            confidence: 0.98,
-            isEdited: false,
-            isRequired: true,
-            validationStatus: 'valid',
-            category: 'amount',
-          },
-        ],
-        auditHistory: [
-          {
-            timestamp: nowIso,
-            actor: 'Staff Administrasi',
-            action: 'UPLOAD_AND_EXTRACT',
-            details: 'Dokumen diunggah melalui formulir web dan berhasil diekstraksi ke antrean verifikasi',
-          },
-        ],
-      };
+      const newDoc = buildDocumentRecordFromStructure(structure, {
+        companyId: targetCompanyId,
+        department: targetDepartment,
+        title: structure.fileName,
+        actor: 'AI Auto-Structure Engine',
+      });
 
       DocumentService.createDocument(newDoc);
       if (draftBeingProcessed) {
@@ -877,17 +721,19 @@ function DocumentUploadContent() {
       setIsProcessing(false);
       setIsUploadModalOpen(false);
       setEditingDraft(null);
+      setUploadedFile(null);
+      setGeneratedStructure(null);
       toast.success(
         isDemo
-          ? `Simulasi ekstraksi AI dokumen ${trimmedNumber} selesai dan dibuka di Workspace Verifikasi!`
-          : `Dokumen ${trimmedNumber} berhasil diekstraksi oleh AI dan masuk Antrean Verifikasi.`,
+          ? `Struktur AI dokumen ${structure.fileNumber} berhasil digenerate dan dibuka di Workspace Verifikasi!`
+          : `Dokumen ${structure.fileNumber} otomatis digenerate strukturnya dan masuk Antrean Verifikasi.`,
         {
-          title: 'Ekstraksi AI Berhasil',
+          title: 'Generate Struktur AI Berhasil',
           badge: isDemo ? 'Demo Sandbox' : 'Ekstraksi AI',
         }
       );
       router.push(getRoute(`/verification?docId=${newDoc.id}`));
-    }, 1600);
+    }, 1450);
   };
 
   return (
@@ -1038,15 +884,47 @@ function DocumentUploadContent() {
         <Modal
           isOpen={isUploadModalOpen}
           onClose={handleCloseUploadModal}
-          title={editingDraft ? 'Edit Berkas Faktur / Tagihan' : 'Pilih Berkas Faktur / Tagihan'}
-          subtitle="Format yang didukung: PDF (.pdf) & PNG (.png) hingga ukuran maksimal 25MB per berkas."
+          title={editingDraft ? 'Edit / Regenerate Berkas Batch' : 'Unggah & Generate Struktur Dokumen'}
+          subtitle="Unggah berkas PDF/PNG (maks. 25MB) atau generate otomatis — struktur entitas, pajak, dan item langsung terbentuk."
           maxWidth="2xl"
           showCloseButton={!isProcessing}
           closeOnOverlayClick={!isProcessing}
           closeOnEsc={!isProcessing}
         >
           {/* Modal Form */}
-          <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+              {canChangeCompany && activeCompanyId === 'all' && !editingDraft ? (
+                <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/40">
+                  <SearchableSelect<string>
+                    label="Perusahaan Tujuan Dokumen"
+                    size="sm"
+                    value={uploadCompanyId || allowedCompanies[0]?.id || 'comp-01'}
+                    onChange={(val) => setUploadCompanyId(val)}
+                    searchPlaceholder="Cari company..."
+                    options={allowedCompanies.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      description: `NPWP: ${c.taxId}`,
+                      badge: c.code,
+                    }))}
+                  />
+                </div>
+              ) : (
+                <div className="px-3 py-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[#64748B] font-medium">
+                    <BuildingIcon className="w-3.5 h-3.5 text-[#4F46E5]" />
+                    <span>Perusahaan Tujuan</span>
+                  </span>
+                  <span className="font-bold text-[#0F172A]">
+                    {(() => {
+                      const targetId = resolveUploadCompanyId();
+                      const c = allowedCompanies.find((comp) => comp.id === targetId);
+                      return c ? `${c.code} • ${c.name}` : targetId;
+                    })()}
+                  </span>
+                </div>
+              )}
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1074,7 +952,7 @@ function DocumentUploadContent() {
                     </div>
                     <div>
                       <p className="text-xs font-bold text-[#0F172A]">{uploadedFile.name}</p>
-                      <p className="text-[11px] text-[#64748B]">{(uploadedFile.size / 1024).toFixed(1)} KB — Siap diproses</p>
+                      <p className="text-[11px] text-[#64748B]">{(uploadedFile.size / 1024).toFixed(1)} KB — Struktur siap diekstrak</p>
                     </div>
                     <button
                       type="button"
@@ -1099,95 +977,108 @@ function DocumentUploadContent() {
                       <p className="text-[11px] text-[#64748B]">
                         {editingDraft
                           ? `Berkas saat ini: ${editingDraft.fileName} (klik untuk mengganti)`
-                          : 'Mendukung e-Faktur PDF DJP, Faktur Komersial, PO hingga 25MB'}
+                          : 'Format e-Faktur PDF DJP, Invoice Komersial, PO, Bupot PPh23, Kontrak, atau Kuitansi (maks. 25MB)'}
                       </p>
                     </div>
                   </>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <SearchableSelect<DocumentType>
-                    label="Profil / Jenis Dokumen"
-                    size="sm"
-                    value={selectedType}
-                    onChange={(val) => setSelectedType(val)}
-                    searchPlaceholder="Cari profil dokumen..."
-                    options={[
-                      {
-                        value: 'tax_invoice',
-                        label: 'Faktur Pajak (e-Faktur DJP)',
-                        category: 'Perpajakan Indonesia',
-                        badge: 'PPN 11%',
-                      },
-                      {
-                        value: 'commercial_invoice',
-                        label: 'Invoice Komersial AP',
-                        category: 'Accounts Payable',
-                        badge: 'OCR v2.4',
-                      },
-                      {
-                        value: 'purchase_order',
-                        label: 'Surat Pesanan (PO)',
-                        category: 'Procurement',
-                      },
-                      {
-                        value: 'contract',
-                        label: 'Perjanjian Kontrak',
-                        category: 'Legal & Compliance',
-                      },
-                      {
-                        value: 'withholding_tax',
-                        label: 'Bukti Potong PPh 23/26',
-                        category: 'Perpajakan Indonesia',
-                        badge: 'e-Bupot',
-                      },
-                      {
-                        value: 'receipt',
-                        label: 'Kuitansi / Nota Transaksi',
-                        category: 'General Expense',
-                      },
-                    ]}
-                  />
-                </div>
+              {/* Auto-Generated Structure Section (Zero manual input fields required) */}
+              {generatedStructure ? (
+                <div className="rounded-xl border border-indigo-200 bg-gradient-to-br from-[#F8FAFF] to-white p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 text-[#4F46E5] text-[10px] font-extrabold uppercase tracking-wider">
+                        <SparklesIcon className="w-3 h-3" />
+                        Auto-Generated
+                      </span>
+                      <span className="text-xs font-bold text-[#0F172A]">
+                        {getDocumentTypeLabel(generatedStructure.documentType)}
+                      </span>
+                    </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#475569]">Nomor Seri / Referensi</label>
-                  <input
-                    type="text"
-                    value={fileNumber}
-                    onChange={(e) => setFileNumber(e.target.value)}
-                    placeholder="Contoh: 010.002-26.99410123"
-                    className="w-full text-xs font-semibold px-3 py-2 rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] focus:outline-none focus:border-[#4F46E5]"
-                    required
-                  />
-                </div>
+                    <button
+                      type="button"
+                      onClick={handleGenerateSpecimenStructure}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-indigo-200 bg-white hover:bg-indigo-50 text-[11px] font-bold text-[#4F46E5] transition-colors cursor-pointer"
+                    >
+                      <RefreshCwIcon className="w-3 h-3" />
+                      <span>Generate Ulang Struktur</span>
+                    </button>
+                  </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#475569]">Nama Vendor Rekanan</label>
-                  <input
-                    type="text"
-                    value={vendorName}
-                    onChange={(e) => setVendorName(e.target.value)}
-                    placeholder="Contoh: PT Telkom Prima Nusantara"
-                    className="w-full text-xs font-semibold px-3 py-2 rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] focus:outline-none focus:border-[#4F46E5]"
-                    required
-                  />
-                </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                        Nomor Dokumen
+                      </div>
+                      <div className="font-mono font-bold text-[#0F172A] mt-0.5 truncate">
+                        {generatedStructure.fileNumber}
+                      </div>
+                      <div className="text-[10px] text-[#64748B] truncate mt-0.5">
+                        {generatedStructure.fileName}
+                      </div>
+                    </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-[#475569]">Nominal DPP / Subtotal (IDR)</label>
-                  <input
-                    type="number"
-                    value={nominal}
-                    onChange={(e) => setNominal(e.target.value)}
-                    placeholder="35000000"
-                    className="w-full text-xs font-semibold px-3 py-2 rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] focus:outline-none focus:border-[#4F46E5]"
-                    required
-                  />
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                        Vendor / Entitas Rekanan
+                      </div>
+                      <div className="font-bold text-[#0F172A] mt-0.5 truncate">
+                        {generatedStructure.vendorName}
+                      </div>
+                      <div className="text-[10px] font-mono text-[#64748B] mt-0.5">
+                        NPWP: {generatedStructure.vendorTaxId}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                        DPP & Estimasi Pajak ({generatedStructure.taxRatePercent}%)
+                      </div>
+                      <div className="font-bold text-[#0F172A] mt-0.5 tabular-nums">
+                        {formatIDR(generatedStructure.subtotal)}
+                      </div>
+                      <div className="text-[10px] text-[#64748B] tabular-nums mt-0.5">
+                        Pajak: {formatIDR(generatedStructure.taxAmount)} · Total: {formatIDR(generatedStructure.totalAmount)}
+                      </div>
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-white border border-[#E2E8F0]">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                        Struktur Terbentuk
+                      </div>
+                      <div className="font-bold text-[#059669] mt-0.5">
+                        {generatedStructure.fields.length} Field · {generatedStructure.lineItems.length} Line Item
+                      </div>
+                      <div className="text-[10px] text-[#64748B] mt-0.5">
+                        Profil: {generatedStructure.extractionProfile}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-[#0F172A] flex items-center gap-1.5">
+                      <SparklesIcon className="w-4 h-4 text-[#4F46E5]" />
+                      <span>Generate Struktur Dokumen Otomatis</span>
+                    </div>
+                    <p className="text-[11px] text-[#64748B]">
+                      Unggah file PDF/PNG di atas atau klik tombol di samping — jenis dokumen, vendor, nomor, item, dan pajak langsung digenerate tanpa input manual.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGenerateSpecimenStructure}
+                    className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#EEF2FF] hover:bg-indigo-100 border border-indigo-200 text-xs font-bold text-[#4F46E5] transition-colors cursor-pointer"
+                  >
+                    <SparklesIcon className="w-3.5 h-3.5" />
+                    <span>Generate Struktur</span>
+                  </button>
+                </div>
+              )}
 
               {isProcessing && (
                 <div className="p-3.5 rounded-lg bg-[#EEF2FF] border border-[#CBD5E1] space-y-1.5">

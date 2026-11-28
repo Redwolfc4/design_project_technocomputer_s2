@@ -106,13 +106,16 @@ export const DemoRegisterForm: React.FC<DemoRegisterFormProps> = ({ onSwitchToLo
       resolvedCompany = created.company;
     }
 
+    const isDeveloper = role === 'developer';
     const newPersona: UserPersona = {
       id: createCustomDemoPersonaId(),
       name: trimmedName,
       email: `${trimmedName.toLowerCase().replace(/[^a-z0-9]/g, '.')}@${resolvedCompany.code.toLowerCase()}.co.id`,
       role,
       roleTitle:
-        role === 'super_admin'
+        role === 'developer'
+          ? 'Platform Multi-Company Developer (Simulasi)'
+          : role === 'super_admin'
           ? 'Super Admin (Simulasi)'
           : role === 'finance_supervisor'
           ? 'Finance Supervisor (Simulasi)'
@@ -120,9 +123,9 @@ export const DemoRegisterForm: React.FC<DemoRegisterFormProps> = ({ onSwitchToLo
           ? 'Auditor Eksternal (Simulasi)'
           : 'Document Specialist (Simulasi)',
       department: trimmedDepartment,
-      companyId: resolvedCompany.id,
+      companyId: isDeveloper ? 'all' : resolvedCompany.id,
       avatar: '/demo-documents/avatar.png',
-      permissions: ['read', 'write', 'verify'],
+      permissions: isDeveloper ? ['all', 'manage_companies', 'manage_users'] : ['read', 'write', 'verify'],
     };
 
     setTimeout(() => {
@@ -240,6 +243,12 @@ export const DemoRegisterForm: React.FC<DemoRegisterFormProps> = ({ onSwitchToLo
               value={role}
               onChange={(val) => setRole(val)}
               options={[
+                {
+                  value: 'developer',
+                  label: 'Developer (Multi-Company)',
+                  description: 'Akses Global Lintas Perusahaan + Filter Company',
+                  badge: 'Global',
+                },
                 {
                   value: 'document_reviewer',
                   label: 'Document Specialist',

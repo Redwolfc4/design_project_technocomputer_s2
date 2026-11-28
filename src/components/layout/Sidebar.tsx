@@ -16,7 +16,6 @@ import {
   XIcon,
   LogOutIcon,
   BuildingIcon,
-  PlusIcon,
 } from '@/components/ui/icons';
 import { MockDocumentService } from '@/lib/mocks/storage';
 import { MockAuthService } from '@/lib/services/mockAuth';
@@ -25,13 +24,11 @@ import { CompanyService } from '@/lib/modules/companies/company.service';
 import { DEMO_PERSONAS } from '@/lib/constants/personas';
 import { TruncatedTextWithTooltip } from '@/components/ui/Tooltip';
 import { Select, SelectOption } from '@/components/ui/Select';
-import { Modal } from '@/components/ui/Modal';
 import { UserRole, UserPersona } from '@/types';
 import { useSidebar } from '@/context/SidebarContext';
 import { useAppMode } from '@/context/ModeContext';
 import { useAppScope } from '@/context/ScopeContext';
 import { useAppRoutes } from '@/context/RouteContext';
-import { useToast } from '@/context/ToastContext';
 
 interface NavItem {
   label: string;
@@ -44,41 +41,74 @@ export function Sidebar() {
   const pathname = usePathname();
   const { isOpen, closeSidebar } = useSidebar();
   const { isDemo, isProduction, tenantName, logout, user, refreshUser } = useAppMode();
-  const { companies, activeCompanyId, activeCompany, refreshCompanies } = useAppScope();
+  const {
+    roleTier,
+    canChangeCompany,
+    companies,
+    activeCompanyId,
+    activeCompany,
+    setActiveCompanyId,
+    refreshCompanies,
+  } = useAppScope();
   const { getRoute } = useAppRoutes();
-  const toast = useToast();
 
   const [currentUser, setCurrentUser] = useState<UserPersona>(() => DEMO_PERSONAS.finance_supervisor);
-
   const [pendingCount, setPendingCount] = useState<number>(0);
 
-  // Add Company Modal (Sandbox Demo)
-  const [isAddCompanyOpen, setIsAddCompanyOpen] = useState(false);
-  const [newCompanyName, setNewCompanyName] = useState('');
-  const [newCompanyCode, setNewCompanyCode] = useState('');
-  const [newCompanyTaxId, setNewCompanyTaxId] = useState('');
-  const [newCompanyAddress, setNewCompanyAddress] = useState('');
-
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const syncSidebarState = () => {
       const docs = DocumentService.getDocuments(activeCompanyId);
       setPendingCount(docs.filter((d) => d.status === 'needs_review').length);
       setCurrentUser(MockDocumentService.getCurrentUser());
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [activeCompanyId, pathname]);
+    };
+    const timer = setTimeout(syncSidebarState, 0);
+    window.addEventListener('dokumenai:auth-updated', syncSidebarState);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('dokumenai:auth-updated', syncSidebarState);
+    };
+  }, [activeCompanyId, pathname, user]);
+
+  const effectiveDemoUser: UserPersona = user
+    ? {
+        ...currentUser,
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: (user.role as UserRole) || currentUser.role,
+        roleTitle: user.roleTitle,
+        department: user.department,
+        companyId: user.companyId,
+      }
+    : currentUser;
 
   const handleRoleChange = (newRole: UserRole) => {
     const basePersona = DEMO_PERSONAS[newRole];
     if (basePersona) {
-      const depts = CompanyService.getDepartments(activeCompanyId);
+      if (newRole === 'developer') {
+        const devPersona: UserPersona = {
+          ...basePersona,
+          companyId: 'all',
+        };
+        MockDocumentService.setCurrentUser(devPersona);
+        MockAuthService.loginDemo(devPersona);
+        setCurrentUser(devPersona);
+        window.location.reload();
+        return;
+      }
+
+      const fallbackCompId =
+        activeCompanyId && activeCompanyId !== 'all'
+          ? activeCompanyId
+          : companies[0]?.id || 'comp-01';
+      const depts = CompanyService.getDepartments(fallbackCompId);
       const matchedDept =
         depts.find((d) => d.name.toLowerCase() === basePersona.department.toLowerCase())?.name ||
         depts[0]?.name ||
         basePersona.department;
       const scopedPersona: UserPersona = {
         ...basePersona,
-        companyId: activeCompanyId,
+        companyId: fallbackCompId,
         department: matchedDept,
       };
       MockDocumentService.setCurrentUser(scopedPersona);
@@ -88,50 +118,30 @@ export function Sidebar() {
     }
   };
 
-  const handleDemoCompanyChange = (newCompanyId: string) => {
+  const handleCompanyScopeChange = (newCompanyId: string) => {
     if (newCompanyId === activeCompanyId) return;
-    const res = MockAuthService.switchDemoCompany(newCompanyId);
-    if (res.success) {
-      refreshCompanies();
-      refreshUser();
-      window.location.reload();
-    }
-  };
-
-  const handleCreateDemoCompany = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = CompanyService.createCompany({
-      name: newCompanyName,
-      code: newCompanyCode,
-      taxId: newCompanyTaxId,
-      address: newCompanyAddress,
-    });
-    if (!res.success || !res.company) {
-      toast.error(res.error || 'Gagal menambahkan perusahaan.', {
-        title: 'Tambah Company Gagal',
-        badge: 'Demo Sandbox',
-      });
+    // Developer filters company globally in-place without forcing full-page reload
+    if (canChangeCompany) {
+      setActiveCompanyId(newCompanyId);
       return;
     }
-
-    MockAuthService.switchDemoCompany(res.company.id);
-    refreshCompanies();
-    refreshUser();
-    setNewCompanyName('');
-    setNewCompanyCode('');
-    setNewCompanyTaxId('');
-    setNewCompanyAddress('');
-    setIsAddCompanyOpen(false);
-    toast.success(`Perusahaan "${res.company.name}" dibuat dengan ruang data terisolasi!`, {
-      title: 'Company Aktif',
-      badge: res.company.code,
-    });
-    setTimeout(() => {
-      window.location.reload();
-    }, 350);
+    if (isDemo) {
+      const res = MockAuthService.switchDemoCompany(newCompanyId);
+      if (res.success) {
+        refreshCompanies();
+        refreshUser();
+        window.location.reload();
+      }
+    }
   };
 
   const demoRoleOptions: SelectOption<UserRole>[] = [
+    {
+      value: 'developer',
+      label: 'Developer (All Companies)',
+      description: 'Persona: Zaki Mahendra',
+      badge: 'Global',
+    },
     {
       value: 'finance_supervisor',
       label: 'Finance & Tax Supervisor',
@@ -153,17 +163,29 @@ export function Sidebar() {
     {
       value: 'auditor',
       label: 'Compliance Auditor',
-      description: 'Persona: Siti Aminah',
+      description: 'Persona: Siti Rahmawati',
       badge: 'Read/Audit',
     },
   ];
 
-  const demoCompanyOptions: SelectOption<string>[] = companies.map((c) => ({
-    value: c.id,
-    label: c.name,
-    description: `NPWP: ${c.taxId}`,
-    badge: c.code,
-  }));
+  const companySelectOptions: SelectOption<string>[] = [
+    ...(canChangeCompany
+      ? [
+          {
+            value: 'all',
+            label: 'Semua Perusahaan (Global)',
+            description: `${companies.length} Tenant Aktif`,
+            badge: 'ALL',
+          },
+        ]
+      : []),
+    ...companies.map((c) => ({
+      value: c.id,
+      label: c.name,
+      description: `NPWP: ${c.taxId}`,
+      badge: c.code,
+    })),
+  ];
 
   const navItems: NavItem[] = [
     { label: 'Ringkasan Utama', href: getRoute(''), icon: BarChart3Icon },
@@ -178,14 +200,8 @@ export function Sidebar() {
     { label: 'Ekspor & Integrasi', href: getRoute('/export'), icon: DownloadIcon },
     { label: 'Audit Trail Forensik', href: getRoute('/audit'), icon: ShieldCheckIcon },
     { label: 'Tim & Hak Akses', href: getRoute('/users'), icon: UsersIcon },
+    { label: 'Pengaturan Workspace', href: getRoute('/settings'), icon: SettingsIcon },
   ];
-
-  const settingsItem: NavItem = {
-    label: 'Pengaturan Workspace',
-    href: getRoute('/settings'),
-    icon: SettingsIcon,
-  };
-  const isSettingsActive = pathname === settingsItem.href;
 
   return (
     <>
@@ -198,8 +214,9 @@ export function Sidebar() {
       )}
 
       <aside
-        className={`w-72 border-r border-[#E2E8F0] dark:border-[#1F2937] bg-white dark:bg-[#111827] flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out select-none ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-          }`}
+        className={`w-72 border-r border-[#E2E8F0] dark:border-[#1F2937] bg-white dark:bg-[#111827] flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out select-none ${
+          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
       >
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-6 border-b border-[#E2E8F0] dark:border-[#1F2937]">
@@ -217,47 +234,72 @@ export function Sidebar() {
           </button>
         </div>
 
-        {/* Demo Mode: Sandbox Role & Isolated Company Switcher | Production Mode: Strictly Locked Tenant Profile */}
+        {/* Scope Panel */}
         {isDemo ? (
           <div className="p-3.5 border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 space-y-2.5">
             <div className="space-y-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-900 dark:text-neutral-100 flex items-center justify-between">
-                <span>Company Simulasi</span>
-                <button
-                  type="button"
-                  onClick={() => setIsAddCompanyOpen(true)}
-                  className="text-[10px] bg-white border border-indigo-200 text-[#4F46E5] hover:bg-indigo-50 px-2 py-0.5 rounded font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <PlusIcon className="w-3 h-3" />
-                  <span>Company</span>
-                </button>
-              </div>
-              <Select<string>
-                size="sm"
-                value={activeCompanyId}
-                options={demoCompanyOptions}
-                onChange={handleDemoCompanyChange}
-                aria-label="Company Simulasi"
-                minDropdownWidth={260}
-              />
-            </div>
-
-            <div className="space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-700 dark:text-neutral-300 flex items-center justify-between">
                 <span>Peran Demo</span>
-                <span className="text-[9px] bg-[#4F46E5] text-white px-2 py-0.5 rounded font-extrabold shadow-sm">
-                  SANDBOX
+                <span
+                  className={`text-[9px] text-white px-2 py-0.5 rounded font-extrabold shadow-sm ${
+                    roleTier === 'developer' ? 'bg-purple-600' : 'bg-[#4F46E5]'
+                  }`}
+                >
+                  {roleTier === 'developer' ? 'DEVELOPER' : 'SANDBOX'}
                 </span>
               </div>
               <Select<UserRole>
                 size="sm"
-                value={currentUser.role}
+                value={effectiveDemoUser.role}
                 options={demoRoleOptions}
                 onChange={handleRoleChange}
                 aria-label="Peran Pengguna Demo"
                 minDropdownWidth={256}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-900 dark:text-neutral-100 flex items-center justify-between">
+                <span>{canChangeCompany ? 'Filter Company (Global)' : 'Company Simulasi'}</span>
+                <Link
+                  href={getRoute('/users?tab=companies')}
+                  className="text-[10px] text-[#4F46E5] hover:underline font-bold"
+                >
+                  Kelola Company →
+                </Link>
+              </div>
+              <Select<string>
+                size="sm"
+                value={activeCompanyId}
+                options={companySelectOptions}
+                onChange={handleCompanyScopeChange}
+                aria-label="Company Simulasi"
+                minDropdownWidth={260}
+              />
+            </div>
+          </div>
+        ) : canChangeCompany ? (
+          <div className="p-4 border-b border-[#E2E8F0] bg-purple-50/40 space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5">
+                <BuildingIcon className="w-3.5 h-3.5 text-purple-600" />
+                <span>Developer Multi-Company</span>
+              </span>
+              <Link
+                href={getRoute('/users?tab=companies')}
+                className="text-[10px] font-bold text-[#4F46E5] hover:underline"
+              >
+                CRUD Company →
+              </Link>
+            </div>
+            <Select<string>
+              size="sm"
+              value={activeCompanyId}
+              options={companySelectOptions}
+              onChange={handleCompanyScopeChange}
+              aria-label="Filter Company Global"
+              minDropdownWidth={260}
+            />
           </div>
         ) : (
           <div className="p-4 border-b border-[#E2E8F0] bg-[#F8FAFC]">
@@ -290,15 +332,17 @@ export function Sidebar() {
                 key={item.href}
                 href={item.href}
                 onClick={closeSidebar}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${isActive
+                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  isActive
                     ? 'bg-[#EEF2FF] dark:bg-[#1E1B4B]/80 text-[#4F46E5] dark:text-[#818CF8] font-bold shadow-sm'
                     : 'text-[#475569] dark:text-gray-400 hover:bg-[#F8FAFC] dark:hover:bg-[#1F2937] hover:text-[#0F172A] dark:hover:text-gray-200'
-                  }`}
+                }`}
               >
                 <div className="flex items-center gap-3">
                   <Icon
-                    className={`w-5 h-5 shrink-0 ${isActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
-                      }`}
+                    className={`w-5 h-5 shrink-0 ${
+                      isActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
+                    }`}
                   />
                   <span className="tracking-tight">{item.label}</span>
                 </div>
@@ -312,31 +356,11 @@ export function Sidebar() {
           })}
         </nav>
 
-        {/* Pinned Workspace Settings (attached above User Card Footer) */}
-        <div className="px-3.5 py-2 border-t border-[#E2E8F0] dark:border-[#1F2937]">
-          <Link
-            href={settingsItem.href}
-            onClick={closeSidebar}
-            className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${isSettingsActive
-                ? 'bg-[#EEF2FF] dark:bg-[#1E1B4B]/80 text-[#4F46E5] dark:text-[#818CF8] font-bold shadow-sm'
-                : 'text-[#475569] dark:text-gray-400 hover:bg-[#F8FAFC] dark:hover:bg-[#1F2937] hover:text-[#0F172A] dark:hover:text-gray-200'
-              }`}
-          >
-            <div className="flex items-center gap-3">
-              <SettingsIcon
-                className={`w-5 h-5 shrink-0 ${isSettingsActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
-                  }`}
-              />
-              <span className="tracking-tight">{settingsItem.label}</span>
-            </div>
-          </Link>
-        </div>
-
         {/* User Card Footer */}
         <div className="p-4 border-t border-[#E2E8F0] dark:border-[#1F2937] bg-[#FAFAFF] dark:bg-[#0D1322]/50 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-full bg-[#4F46E5] text-white flex items-center justify-center font-bold text-sm ring-2 ring-[#EEF2FF] shrink-0 shadow-sm">
-              {(isProduction && user?.name ? user.name : currentUser.name)
+              {(isProduction && user?.name ? user.name : effectiveDemoUser.name)
                 .split(' ')
                 .map((n) => n[0])
                 .slice(0, 2)
@@ -344,12 +368,12 @@ export function Sidebar() {
             </div>
             <div className="flex flex-col min-w-0 flex-1">
               <TruncatedTextWithTooltip
-                text={isProduction && user?.name ? user.name : currentUser.name}
+                text={isProduction && user?.name ? user.name : effectiveDemoUser.name}
                 className="text-sm font-semibold text-[#0F172A] dark:text-gray-200"
                 position="top"
               />
               <TruncatedTextWithTooltip
-                text={isProduction && user?.roleTitle ? user.roleTitle : currentUser.roleTitle}
+                text={isProduction && user?.roleTitle ? user.roleTitle : effectiveDemoUser.roleTitle}
                 className="text-xs text-[#64748B] dark:text-[#94A3B8]"
                 position="top"
               />
@@ -366,88 +390,6 @@ export function Sidebar() {
           </button>
         </div>
       </aside>
-
-      {/* Sandbox Modal to Add New Company Tenant */}
-      <Modal
-        isOpen={isAddCompanyOpen}
-        onClose={() => setIsAddCompanyOpen(false)}
-        title="+ Tambah Perusahaan (Tenant) Baru"
-        subtitle="Setiap perusahaan memiliki workspace, dokumen, antrean batch, anggota RBAC, dan pengaturan terisolasi secara terpisah."
-        maxWidth="md"
-      >
-        <form onSubmit={handleCreateDemoCompany} className="space-y-4">
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-[#0F172A] block">
-              Nama Perusahaan <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={newCompanyName}
-              onChange={(e) => setNewCompanyName(e.target.value)}
-              placeholder="Contoh: PT Maju Sentosa Manufaktur Tbk"
-              className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A]"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[#0F172A] block">
-                Kode Tenant <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={newCompanyCode}
-                onChange={(e) => setNewCompanyCode(e.target.value.toUpperCase())}
-                placeholder="Contoh: MSM-BDG"
-                className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A] uppercase"
-                required
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-[#0F172A] block">
-                NPWP Perusahaan <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={newCompanyTaxId}
-                onChange={(e) => setNewCompanyTaxId(e.target.value)}
-                placeholder="01.555.666.7-021.000"
-                className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-semibold text-[#0F172A]"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-[#0F172A] block">Alamat Kantor (Opsional)</label>
-            <input
-              type="text"
-              value={newCompanyAddress}
-              onChange={(e) => setNewCompanyAddress(e.target.value)}
-              placeholder="Jl. Asia Afrika No. 88, Bandung"
-              className="w-full px-3 py-2 bg-[#FAFAFF] border border-[#CBD5E1] rounded-lg text-xs font-medium text-[#0F172A]"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setIsAddCompanyOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-bold cursor-pointer"
-            >
-              Buat & Masuk Tenant
-            </button>
-          </div>
-        </form>
-      </Modal>
     </>
   );
 }
