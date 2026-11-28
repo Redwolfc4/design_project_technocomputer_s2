@@ -19,6 +19,7 @@ export type DocumentStatus =
   | 'failed';
 
 export type UserRole = 
+  | 'developer'
   | 'super_admin'
   | 'finance_supervisor'
   | 'document_reviewer'

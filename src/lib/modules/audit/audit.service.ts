@@ -1,5 +1,12 @@
 import { AuditLogEntry } from '@/types';
-import { STORAGE_KEYS, isClientEnvironment, safeLocalStorageGet, safeLocalStorageSet } from '../storage.base';
+import {
+  STORAGE_KEYS,
+  isClientEnvironment,
+  isDeveloperSession,
+  resolveSessionCompanyId,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+} from '../storage.base';
 
 export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [
   {
@@ -132,8 +139,20 @@ export class AuditService {
 
   static getLogs(companyId?: string): AuditLogEntry[] {
     const all = this.getAllRawLogs();
-    if (!companyId || companyId === 'all') return all;
-    return all.filter((log) => log.companyId === companyId);
+    if (!isClientEnvironment()) {
+      if (!companyId || companyId === 'all') return all;
+      return all.filter((log) => log.companyId === companyId);
+    }
+    const allowAll = isDeveloperSession();
+    if (companyId === 'all' && allowAll) {
+      return all;
+    }
+    const targetCompanyId =
+      allowAll && companyId && companyId !== 'all'
+        ? companyId
+        : resolveSessionCompanyId();
+
+    return all.filter((log) => log.companyId === targetCompanyId);
   }
 
   static getLogById(id: string, companyId?: string): AuditLogEntry | undefined {

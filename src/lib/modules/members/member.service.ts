@@ -3,6 +3,7 @@ import { INITIAL_RBAC_USERS } from '@/lib/mocks/rbacUsers';
 import {
   STORAGE_KEYS,
   isClientEnvironment,
+  isDeveloperSession,
   resolveSessionCompanyId,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -23,14 +24,19 @@ export class MemberService {
 
   static getMembers(companyId?: string): RBACMember[] {
     const all = this.getAllRawMembers();
+    if (!isClientEnvironment()) {
+      if (!companyId || companyId === 'all') return all;
+      return all.filter((m) => m.companyId === companyId);
+    }
+    const allowAll = isDeveloperSession();
+    if (companyId === 'all' && allowAll) {
+      return all;
+    }
     const targetCompanyId =
-      companyId && companyId !== 'all'
+      allowAll && companyId && companyId !== 'all'
         ? companyId
-        : isClientEnvironment()
-        ? resolveSessionCompanyId()
-        : undefined;
+        : resolveSessionCompanyId();
 
-    if (!targetCompanyId) return all;
     return all.filter((m) => m.companyId === targetCompanyId);
   }
 
@@ -101,7 +107,8 @@ export class MemberService {
     }
 
     const prev = members[index];
-    if (prev.companyId !== scopedCompanyId) {
+    const allowCrossCompany = isDeveloperSession();
+    if (!allowCrossCompany && prev.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Anggota milik perusahaan lain.',
@@ -119,7 +126,10 @@ export class MemberService {
     const updated: RBACMember = {
       ...prev,
       ...updates,
-      companyId: prev.companyId,
+      companyId:
+        allowCrossCompany && updates.companyId && updates.companyId !== 'all'
+          ? updates.companyId
+          : prev.companyId,
     };
     members[index] = updated;
     safeLocalStorageSet(STORAGE_KEYS.MEMBERS, members);

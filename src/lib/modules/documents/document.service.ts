@@ -3,6 +3,7 @@ import { INITIAL_MOCK_DOCUMENTS } from '@/lib/mocks/documents';
 import {
   STORAGE_KEYS,
   isClientEnvironment,
+  isDeveloperSession,
   resolveSessionCompanyId,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -24,14 +25,19 @@ export class DocumentService {
 
   static getDocuments(companyId?: string): DocumentRecord[] {
     const allDocs = this.getAllRawDocuments();
+    if (!isClientEnvironment()) {
+      if (!companyId || companyId === 'all') return allDocs;
+      return allDocs.filter((d) => d.companyId === companyId);
+    }
+    const allowAll = isDeveloperSession();
+    if (companyId === 'all' && allowAll) {
+      return allDocs;
+    }
     const targetCompanyId =
-      companyId && companyId !== 'all'
+      allowAll && companyId && companyId !== 'all'
         ? companyId
-        : isClientEnvironment()
-        ? resolveSessionCompanyId()
-        : undefined;
+        : resolveSessionCompanyId();
 
-    if (!targetCompanyId) return allDocs;
     return allDocs.filter((d) => d.companyId === targetCompanyId);
   }
 
@@ -95,7 +101,7 @@ export class DocumentService {
     }
 
     const current = docs[index];
-    if (current.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && current.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Dokumen berada di luar scope perusahaan Anda.',
@@ -163,7 +169,7 @@ export class DocumentService {
     if (!target) {
       return { success: false, error: 'Dokumen tidak ditemukan.' };
     }
-    if (target.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && target.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Anda tidak berwenang menghapus dokumen perusahaan lain.',
@@ -213,7 +219,7 @@ export class DocumentService {
     }
 
     const doc = docs[index];
-    if (doc.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && doc.companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Dokumen berada di luar scope perusahaan aktif.',

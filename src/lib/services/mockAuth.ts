@@ -58,7 +58,23 @@ export class MockAuthService {
     if (!data) return null;
     try {
       const parsed = JSON.parse(data) as Partial<AuthUser>;
+      const isDeveloper = (parsed.role || '').toLowerCase() === 'developer';
       const fallbackCompany = CompanyService.getCompanies()[0];
+
+      if (isDeveloper && parsed.companyId === 'all') {
+        return {
+          id: parsed.id || 'user-dev-01',
+          name: parsed.name || 'Zaki Mahendra, M.Kom.',
+          email: parsed.email || 'developer@dokumenai.id',
+          role: 'developer',
+          roleTitle: parsed.roleTitle || 'Platform Multi-Company Developer',
+          department: parsed.department || 'Platform Engineering',
+          companyId: 'all',
+          companyName: 'Semua Perusahaan (Global Developer)',
+          isDemo: Boolean(parsed.isDemo),
+        };
+      }
+
       const resolvedCompany =
         (parsed.companyId && CompanyService.getCompanyById(parsed.companyId)) || fallbackCompany;
 
@@ -80,7 +96,16 @@ export class MockAuthService {
 
   static getActiveSessionCompanyId(): string {
     const current = this.getCurrentUser();
-    if (current?.companyId) return current.companyId;
+    if (current?.companyId) {
+      if (current.companyId === 'all' && current.role.toLowerCase() === 'developer') {
+        if (this.isClient()) {
+          const saved = sessionStorage.getItem(SCOPE_COMPANY_KEY);
+          if (saved) return saved;
+        }
+        return 'all';
+      }
+      return current.companyId;
+    }
     if (this.isClient()) {
       const savedScope = sessionStorage.getItem(SCOPE_COMPANY_KEY);
       if (savedScope && savedScope !== 'all' && CompanyService.getCompanyById(savedScope)) {
@@ -106,8 +131,32 @@ export class MockAuthService {
         };
       }
 
+      const isDeveloper = matchedMember.role.toLowerCase() === 'developer';
+      if (isDeveloper) {
+        const chosenCompId =
+          options?.companyId && options.companyId !== 'all' ? options.companyId : 'all';
+        const chosenComp =
+          chosenCompId !== 'all' ? CompanyService.getCompanyById(chosenCompId) : undefined;
+        const user: AuthUser = {
+          id: matchedMember.id,
+          name: matchedMember.name,
+          email: matchedMember.email,
+          role: 'developer',
+          roleTitle: matchedMember.roleTitle || 'Platform Multi-Company Developer',
+          department: matchedMember.department || 'Platform Engineering',
+          companyId: chosenComp ? chosenComp.id : 'all',
+          companyName: chosenComp ? chosenComp.name : 'Semua Perusahaan (Global Developer)',
+          isDemo: false,
+        };
+        if (this.isClient()) {
+          sessionStorage.setItem(AUTH_KEY, JSON.stringify(user));
+          syncSessionScope(user.companyId);
+        }
+        return { success: true, user };
+      }
+
       const memberCompanyId = matchedMember.companyId || 'comp-01';
-      if (options?.companyId && options.companyId !== memberCompanyId) {
+      if (options?.companyId && options.companyId !== 'all' && options.companyId !== memberCompanyId) {
         const targetComp = CompanyService.getCompanyById(options.companyId);
         return {
           success: false,
@@ -137,9 +186,8 @@ export class MockAuthService {
       return { success: true, user };
     }
 
-    // New or generic corporate test email bound strictly to selected company
     const targetCompany =
-      (options?.companyId && CompanyService.getCompanyById(options.companyId)) ||
+      (options?.companyId && options.companyId !== 'all' && CompanyService.getCompanyById(options.companyId)) ||
       CompanyService.getCompanies()[0];
 
     const depts = CompanyService.getDepartments(targetCompany.id);
@@ -181,9 +229,10 @@ export class MockAuthService {
     const members = getStoredMembersSnapshot();
     const existingByEmail = members.find((m) => m.email.toLowerCase() === normalizedEmail);
 
-    let targetCompany = options?.companyId
-      ? CompanyService.getCompanyById(options.companyId)
-      : CompanyService.getCompanies()[0];
+    let targetCompany =
+      options?.companyId && options.companyId !== 'all'
+        ? CompanyService.getCompanyById(options.companyId)
+        : CompanyService.getCompanies()[0];
 
     if (options?.newCompany) {
       const created = CompanyService.createCompany(options.newCompany);
@@ -258,8 +307,32 @@ export class MockAuthService {
     email?: string;
     companyId?: string;
   }): AuthUser {
+    const isDeveloper = persona.role.toLowerCase() === 'developer';
+    if (isDeveloper) {
+      const targetCompId =
+        persona.companyId && persona.companyId !== 'all' ? persona.companyId : 'all';
+      const company =
+        targetCompId !== 'all' ? CompanyService.getCompanyById(targetCompId) : undefined;
+      const user: AuthUser = {
+        id: `demo-developer-${targetCompId}`,
+        name: persona.name,
+        email: persona.email || 'developer@dokumenai.id',
+        role: 'developer',
+        roleTitle: persona.roleTitle,
+        department: persona.department || 'Platform Engineering',
+        companyId: company ? company.id : 'all',
+        companyName: company ? company.name : 'Semua Perusahaan (Global Developer)',
+        isDemo: true,
+      };
+      if (this.isClient()) {
+        sessionStorage.setItem(AUTH_KEY, JSON.stringify(user));
+        syncSessionScope(user.companyId);
+      }
+      return user;
+    }
+
     const company =
-      (persona.companyId && CompanyService.getCompanyById(persona.companyId)) ||
+      (persona.companyId && persona.companyId !== 'all' && CompanyService.getCompanyById(persona.companyId)) ||
       CompanyService.getCompanies()[0];
     const companyDepts = CompanyService.getDepartments(company.id);
     const matchingDept = companyDepts.find(
@@ -288,13 +361,41 @@ export class MockAuthService {
 
   static switchDemoCompany(companyId: string): { success: boolean; user?: AuthUser; error?: string } {
     if (!this.isClient()) return { success: false, error: 'Client environment required.' };
+
+    const current = this.getCurrentUser();
+    const baseRole = current?.role || 'finance_supervisor';
+    const isDeveloper = baseRole.toLowerCase() === 'developer';
+
+    if (companyId === 'all') {
+      if (!isDeveloper) {
+        return { success: false, error: 'Hanya peran Developer yang dapat mengakses semua perusahaan.' };
+      }
+      const nextUser: AuthUser = {
+        id: 'demo-developer-all',
+        name: current?.name || 'Zaki Mahendra, M.Kom.',
+        email: current?.email || 'developer@dokumenai.id',
+        role: 'developer',
+        roleTitle: current?.roleTitle || 'Platform Multi-Company Developer',
+        department: current?.department || 'Platform Engineering',
+        companyId: 'all',
+        companyName: 'Semua Perusahaan (Global Developer)',
+        isDemo: true,
+      };
+      sessionStorage.setItem(AUTH_KEY, JSON.stringify(nextUser));
+      const storedPersona = safeLocalStorageGet<Record<string, unknown>>(STORAGE_KEYS.CURRENT_USER, {});
+      safeLocalStorageSet(STORAGE_KEYS.CURRENT_USER, {
+        ...storedPersona,
+        companyId: 'all',
+      });
+      syncSessionScope('all');
+      return { success: true, user: nextUser };
+    }
+
     const company = CompanyService.getCompanyById(companyId);
     if (!company) {
       return { success: false, error: 'Perusahaan simulasi tidak ditemukan.' };
     }
 
-    const current = this.getCurrentUser();
-    const baseRole = current?.role || 'finance_supervisor';
     const baseName = current?.name || 'Dewi Lestari, S.E., Ak., CA';
     const baseRoleTitle = current?.roleTitle || 'Finance & Tax Operations Supervisor';
     const depts = CompanyService.getDepartments(company.id);

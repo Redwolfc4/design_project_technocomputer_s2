@@ -300,6 +300,7 @@ export const formatActionLabel = (action: string): string => {
 
 export const formatRoleLabel = (role: string): string => {
   if (!role) return '';
+  if (role.toLowerCase() === 'developer') return 'Developer (All Companies)';
   return role
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (char) => char.toUpperCase());

@@ -1,6 +1,7 @@
 import {
   STORAGE_KEYS,
   isClientEnvironment,
+  isDeveloperSession,
   resolveSessionCompanyId,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -82,14 +83,19 @@ export class BatchService {
 
   static getBatches(companyId?: string): BatchItemDraft[] {
     const all = this.getAllRawBatches();
+    if (!isClientEnvironment()) {
+      if (!companyId || companyId === 'all') return all;
+      return all.filter((b) => b.companyId === companyId);
+    }
+    const allowAll = isDeveloperSession();
+    if (companyId === 'all' && allowAll) {
+      return all;
+    }
     const targetCompanyId =
-      companyId && companyId !== 'all'
+      allowAll && companyId && companyId !== 'all'
         ? companyId
-        : isClientEnvironment()
-        ? resolveSessionCompanyId()
-        : undefined;
+        : resolveSessionCompanyId();
 
-    if (!targetCompanyId) return all;
     return all.filter((b) => b.companyId === targetCompanyId);
   }
 
@@ -140,7 +146,7 @@ export class BatchService {
     if (index === -1) {
       return { success: false, error: 'Draf batch tidak ditemukan.' };
     }
-    if (batches[index].companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && batches[index].companyId !== scopedCompanyId) {
       return {
         success: false,
         error: 'Akses ditolak: Draf batch milik perusahaan lain.',
@@ -182,7 +188,7 @@ export class BatchService {
     const batches = this.getAllRawBatches();
     const target = batches.find((b) => b.id === id);
     if (!target) return { success: false, error: 'Draf batch tidak ditemukan.' };
-    if (target.companyId !== scopedCompanyId) {
+    if (!isDeveloperSession() && target.companyId !== scopedCompanyId) {
       return { success: false, error: 'Akses ditolak: Draf batch milik perusahaan lain.' };
     }
 

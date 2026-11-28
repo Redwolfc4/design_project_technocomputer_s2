@@ -1,5 +1,10 @@
 import { CompanyScope, DepartmentScope } from '@/types';
-import { STORAGE_KEYS, safeLocalStorageGet, safeLocalStorageSet, isClientEnvironment } from '../storage.base';
+import {
+  STORAGE_KEYS,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+  isClientEnvironment,
+} from '../storage.base';
 
 export const INITIAL_COMPANIES: CompanyScope[] = [
   {
@@ -151,6 +156,9 @@ export class CompanyService {
     }));
 
     safeLocalStorageSet(STORAGE_KEYS.DEPARTMENTS, [...existingDepts, ...newDepts]);
+    if (isClientEnvironment()) {
+      window.dispatchEvent(new Event('dokumenai:companies-updated'));
+    }
 
     return { success: true, company: newCompany, departments: newDepts };
   }
@@ -165,15 +173,98 @@ export class CompanyService {
       return { success: false, error: 'Perusahaan tidak ditemukan.' };
     }
 
+    const nextName = updates.name !== undefined ? updates.name.trim() : companies[index].name;
+    const nextCode =
+      updates.code !== undefined
+        ? updates.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '')
+        : companies[index].code;
+    const nextTaxId = updates.taxId !== undefined ? updates.taxId.trim() : companies[index].taxId;
+
+    if (!nextName || nextName.length < 3) {
+      return { success: false, error: 'Nama perusahaan minimal 3 karakter.' };
+    }
+    if (!nextCode || nextCode.length < 2) {
+      return { success: false, error: 'Kode perusahaan minimal 2 karakter.' };
+    }
+    if (!nextTaxId || nextTaxId.length < 10) {
+      return { success: false, error: 'NPWP perusahaan minimal 10 karakter.' };
+    }
+    if (companies.some((c) => c.id !== id && c.name.toLowerCase() === nextName.toLowerCase())) {
+      return { success: false, error: `Perusahaan "${nextName}" sudah terdaftar.` };
+    }
+    if (companies.some((c) => c.id !== id && c.code.toLowerCase() === nextCode.toLowerCase())) {
+      return { success: false, error: `Kode perusahaan "${nextCode}" sudah digunakan.` };
+    }
+
     const updated: CompanyScope = {
       ...companies[index],
       ...updates,
       id: companies[index].id,
+      name: nextName,
+      code: nextCode,
+      taxId: nextTaxId,
+      address:
+        updates.address !== undefined ? updates.address.trim() : companies[index].address,
     };
     const nextList = [...companies];
     nextList[index] = updated;
     safeLocalStorageSet(STORAGE_KEYS.COMPANIES, nextList);
+    if (isClientEnvironment()) {
+      window.dispatchEvent(new Event('dokumenai:companies-updated'));
+    }
     return { success: true, company: updated };
+  }
+
+  static deleteCompany(
+    id: string
+  ): { success: boolean; deletedCompany?: CompanyScope; error?: string } {
+    const companies = this.getCompanies();
+    if (companies.length <= 1) {
+      return {
+        success: false,
+        error: 'Minimal harus terdapat 1 perusahaan aktif di sistem.',
+      };
+    }
+
+    const target = companies.find((c) => c.id === id);
+    if (!target) {
+      return { success: false, error: 'Perusahaan tidak ditemukan.' };
+    }
+
+    const remainingCompanies = companies.filter((c) => c.id !== id);
+    safeLocalStorageSet(STORAGE_KEYS.COMPANIES, remainingCompanies);
+
+    const remainingDepts = this.getDepartments().filter((d) => d.companyId !== id);
+    safeLocalStorageSet(STORAGE_KEYS.DEPARTMENTS, remainingDepts);
+
+    if (isClientEnvironment()) {
+      // Cascade clean tenant-scoped data so no orphan cross-tenant records remain
+      const filterOutCompany = (key: string) => {
+        const list = safeLocalStorageGet<{ companyId?: string }[]>(key, []);
+        if (Array.isArray(list)) {
+          safeLocalStorageSet(
+            key,
+            list.filter((item) => item.companyId !== id)
+          );
+        }
+      };
+      filterOutCompany(STORAGE_KEYS.MEMBERS);
+      filterOutCompany(STORAGE_KEYS.DOCUMENTS);
+      filterOutCompany(STORAGE_KEYS.BATCHES);
+      filterOutCompany(STORAGE_KEYS.INTEGRATIONS);
+      filterOutCompany(STORAGE_KEYS.AUDIT);
+
+      const settingsMap = safeLocalStorageGet<Record<string, unknown>>(STORAGE_KEYS.SETTINGS, {});
+      if (settingsMap && typeof settingsMap === 'object' && id in settingsMap) {
+        const nextSettings = { ...settingsMap };
+        delete nextSettings[id];
+        safeLocalStorageSet(STORAGE_KEYS.SETTINGS, nextSettings);
+      }
+
+      window.dispatchEvent(new Event('dokumenai:companies-updated'));
+    }
+
+    return { success: true, deletedCompany: target };
   }
 
   static addDepartment(

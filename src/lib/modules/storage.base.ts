@@ -15,6 +15,25 @@ export function isClientEnvironment(): boolean {
   return typeof window !== 'undefined';
 }
 
+export function isDeveloperSession(): boolean {
+  if (!isClientEnvironment()) return false;
+  try {
+    const authRaw = sessionStorage.getItem('dokumenai_auth_session');
+    if (authRaw) {
+      const parsed = JSON.parse(authRaw) as { role?: string };
+      return (parsed.role || '').toLowerCase() === 'developer';
+    }
+    const currentRaw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
+    if (currentRaw) {
+      const parsed = JSON.parse(currentRaw) as { role?: string };
+      return (parsed.role || '').toLowerCase() === 'developer';
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return false;
+}
+
 export function resolveSessionCompanyId(defaultCompanyId = 'comp-01'): string {
   if (!isClientEnvironment()) return defaultCompanyId;
   try {

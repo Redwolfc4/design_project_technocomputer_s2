@@ -178,8 +178,14 @@ export function Sidebar() {
     { label: 'Ekspor & Integrasi', href: getRoute('/export'), icon: DownloadIcon },
     { label: 'Audit Trail Forensik', href: getRoute('/audit'), icon: ShieldCheckIcon },
     { label: 'Tim & Hak Akses', href: getRoute('/users'), icon: UsersIcon },
-    { label: 'Pengaturan Workspace', href: getRoute('/settings'), icon: SettingsIcon },
   ];
+
+  const settingsItem: NavItem = {
+    label: 'Pengaturan Workspace',
+    href: getRoute('/settings'),
+    icon: SettingsIcon,
+  };
+  const isSettingsActive = pathname === settingsItem.href;
 
   return (
     <>
@@ -192,9 +198,8 @@ export function Sidebar() {
       )}
 
       <aside
-        className={`w-72 border-r border-[#E2E8F0] dark:border-[#1F2937] bg-white dark:bg-[#111827] flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out select-none ${
-          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
+        className={`w-72 border-r border-[#E2E8F0] dark:border-[#1F2937] bg-white dark:bg-[#111827] flex flex-col h-screen fixed left-0 top-0 z-50 transition-transform duration-200 ease-in-out select-none ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+          }`}
       >
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-6 border-b border-[#E2E8F0] dark:border-[#1F2937]">
@@ -285,17 +290,15 @@ export function Sidebar() {
                 key={item.href}
                 href={item.href}
                 onClick={closeSidebar}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  isActive
+                className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${isActive
                     ? 'bg-[#EEF2FF] dark:bg-[#1E1B4B]/80 text-[#4F46E5] dark:text-[#818CF8] font-bold shadow-sm'
                     : 'text-[#475569] dark:text-gray-400 hover:bg-[#F8FAFC] dark:hover:bg-[#1F2937] hover:text-[#0F172A] dark:hover:text-gray-200'
-                }`}
+                  }`}
               >
                 <div className="flex items-center gap-3">
                   <Icon
-                    className={`w-5 h-5 shrink-0 ${
-                      isActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
-                    }`}
+                    className={`w-5 h-5 shrink-0 ${isActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
+                      }`}
                   />
                   <span className="tracking-tight">{item.label}</span>
                 </div>
@@ -308,6 +311,26 @@ export function Sidebar() {
             );
           })}
         </nav>
+
+        {/* Pinned Workspace Settings (attached above User Card Footer) */}
+        <div className="px-3.5 py-2 border-t border-[#E2E8F0] dark:border-[#1F2937]">
+          <Link
+            href={settingsItem.href}
+            onClick={closeSidebar}
+            className={`flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${isSettingsActive
+                ? 'bg-[#EEF2FF] dark:bg-[#1E1B4B]/80 text-[#4F46E5] dark:text-[#818CF8] font-bold shadow-sm'
+                : 'text-[#475569] dark:text-gray-400 hover:bg-[#F8FAFC] dark:hover:bg-[#1F2937] hover:text-[#0F172A] dark:hover:text-gray-200'
+              }`}
+          >
+            <div className="flex items-center gap-3">
+              <SettingsIcon
+                className={`w-5 h-5 shrink-0 ${isSettingsActive ? 'text-[#4F46E5] dark:text-[#818CF8]' : 'text-[#64748B] dark:text-gray-400'
+                  }`}
+              />
+              <span className="tracking-tight">{settingsItem.label}</span>
+            </div>
+          </Link>
+        </div>
 
         {/* User Card Footer */}
         <div className="p-4 border-t border-[#E2E8F0] dark:border-[#1F2937] bg-[#FAFAFF] dark:bg-[#0D1322]/50 flex items-center justify-between">

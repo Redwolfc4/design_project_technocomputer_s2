@@ -1,6 +1,26 @@
 import { UserPersona } from '@/types';
 
 export const DEMO_PERSONAS: Record<string, UserPersona> = {
+  developer: {
+    id: 'user-dev-01',
+    name: 'Zaki Mahendra, M.Kom.',
+    email: 'developer@dokumenai.id',
+    role: 'developer',
+    roleTitle: 'Platform Multi-Company Developer',
+    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
+    department: 'Enterprise IT & Security',
+    companyId: 'all',
+    permissions: [
+      'all',
+      'admin',
+      'manage_users',
+      'manage_companies',
+      'system_config',
+      'approve_any',
+      'export_all',
+      'view_all_documents',
+    ],
+  },
   super_admin: {
     id: 'user-01',
     name: 'Budi Santoso, S.Kom., M.T.',

@@ -3,6 +3,7 @@ import { RBACMember } from '@/types';
 export const ALL_AVAILABLE_PERMISSIONS: { key: string; label: string; desc: string; category: string }[] = [
   { key: 'all', label: 'Akses Penuh (Root)', desc: 'Kendali tanpa batas pada seluruh konfigurasi dan data', category: 'Administrasi' },
   { key: 'admin', label: 'Admin Sistem', desc: 'Akses ke konsol manajemen dan konfigurasi', category: 'Administrasi' },
+  { key: 'manage_companies', label: 'Kelola Perusahaan (Multi-Tenant)', desc: 'Melihat, membuat, mengubah, dan menghapus profil perusahaan', category: 'Administrasi' },
   { key: 'manage_users', label: 'Kelola Pengguna', desc: 'Menambah, mengubah, dan menonaktifkan akun anggota', category: 'Administrasi' },
   { key: 'system_config', label: 'Konfigurasi Sistem', desc: 'Mengatur webhook, API key, dan integrasi ERP', category: 'Administrasi' },
   { key: 'view_dashboard', label: 'Lihat Dashboard', desc: 'Membaca metrik ringkasan transaksi dan antrean', category: 'Operasional' },
@@ -242,5 +243,28 @@ export const INITIAL_RBAC_USERS: RBACMember[] = [
     permissions: ['view_dashboard', 'view_all_documents', 'view_audit_trail', 'export_audit_logs'],
     status: 'Aktif',
     createdAt: '2025-03-01',
+  },
+  // ======================== PLATFORM DEVELOPER (MULTI-COMPANY) ========================
+  {
+    id: 'user-dev-01',
+    name: 'Zaki Mahendra, M.Kom.',
+    email: 'developer@dokumenai.id',
+    role: 'developer',
+    roleTitle: 'Platform Multi-Company Developer',
+    avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
+    department: 'Enterprise IT & Security',
+    companyId: 'comp-01',
+    permissions: [
+      'all',
+      'admin',
+      'manage_companies',
+      'manage_users',
+      'system_config',
+      'view_all_documents',
+      'view_audit_trail',
+      'export_audit_logs',
+    ],
+    status: 'Aktif',
+    createdAt: '2025-01-01',
   },
 ];
